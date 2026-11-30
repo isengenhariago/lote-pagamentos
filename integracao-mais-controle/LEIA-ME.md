@@ -1,6 +1,6 @@
-# Integração Mais Controle → Medição do Cinza (Rev07)
+# Integração Mais Controle → Medição do Cinza (Rev07.2)
 
-O script lê a tabela **Lançamentos** da *API para Relatórios* do Mais Controle e grava, por obra, os lançamentos da **etapa Mão de obra** no Firestore (`cinza_mc`). Isso inclui todas as categorias: empreita, materiais do empreiteiro (ALX, Zênite), boleto MEI e ferramentas. O app usa esses dados como **pago** e concilia com os pagamentos registrados nele, sem duplicar.
+O script lê as tabelas **Lançamentos**, **Cadastro de Obras** e **Orçamentos** da *API para Relatórios* do Mais Controle e grava, por obra, os lançamentos da **etapa Mão de obra** no Firestore (`cinza_mc`). Isso inclui todas as categorias: empreita, materiais do empreiteiro (ALX, Zênite), boleto MEI e ferramentas. O app usa esses dados como **pago** e concilia com os pagamentos registrados nele, sem duplicar.
 
 - Roda no Google Apps Script da conta **is.engenhariago@gmail.com**, que é a dona do Firebase. É grátis e não precisa de chave de serviço.
 - A senha da API fica só nas Propriedades do script. Não vai para o GitHub nem para o app.

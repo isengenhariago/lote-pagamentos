@@ -356,18 +356,29 @@ function calc(o){
    Lançamento só do app: conta (semana corrente, ferramenta etc.); se for anterior à última atualização do ERP, fica sinalizado. */
 function mcDoc(o){ return (o&&o.mcObra&&MC[o.mcObra])||null; }
 function mcIgnorado(o,r){ const def=/multa/i.test(r.desc||''); return def!==(o.mcToggle||[]).includes(r.id); }
+function mcRows(o,d){
+  if(d.etapaFiltrada!==false) return d.rows||[];
+  const sel=o.mcIx||[]; return (d.rows||[]).filter(r=>sel.includes(String(r.ix||'').split('.')[0]));
+}
 function pagamentos(o){
   const meds=(o.medicoes||[]).map((m,i)=>({...m,_i:i,pago:num(m.pago)}));
   const d=mcDoc(o), out=[];
   if(!d){ meds.forEach(m=>out.push({...m,orig:m.origem==='mais controle'?'xls':'app'})); }
   else{
+    const rows=mcRows(o,d).slice().sort((a,b)=>(a.data||'').localeCompare(b.data||'')).map(r=>({r,ign:mcIgnorado(o,r),m:null}));
     const used=new Set();
-    (d.rows||[]).slice().sort((a,b)=>(a.data||'').localeCompare(b.data||'')).forEach(r=>{
-      const ign=mcIgnorado(o,r); let best=null, bd=99;
-      if(!ign) meds.forEach(m=>{ if(used.has(m._i)||Math.abs(m.pago-num(r.valor))>0.005) return; const dd=Math.abs(dayDiff(m.data,r.data)); if(dd<=3&&dd<bd){bd=dd;best=m;} });
-      if(best) used.add(best._i);
-      out.push({data:r.data,pago:num(r.valor),exec:best?best.exec:null,obs:[r.desc,r.pagoA].filter(Boolean).join(' · '),cat:r.cat,orig:best?'mc+app':'mc',_i:best?best._i:null,mcId:r.id,ign});
-    });
+    // 1) lançamento a lançamento: mesmo valor, data até 3 dias
+    rows.forEach(x=>{ if(x.ign) return; let best=null,bd=99;
+      meds.forEach(m=>{ if(used.has(m._i)||Math.abs(m.pago-num(x.r.valor))>0.005) return; const dd=Math.abs(dayDiff(m.data,x.r.data)); if(dd<=3&&dd<bd){bd=dd;best=m;} });
+      if(best){ used.add(best._i); x.m=best; } });
+    // 2) parcelado (2X, 3X…): pagamento do app = soma das parcelas do mesmo lançamento, data da 1ª parcela
+    const grp={}; rows.forEach(x=>{ if(x.ign||x.m||!x.r.parc) return; const b=String(x.r.id).replace(/-\d+$/,''); (grp[b]=grp[b]||[]).push(x); });
+    Object.values(grp).filter(g=>g.length>1).forEach(g=>{ const tot=g.reduce((a,x)=>a+num(x.r.valor),0);
+      const m=meds.find(m=>!used.has(m._i)&&Math.abs(m.pago-tot)<=0.005&&Math.abs(dayDiff(m.data,g[0].r.data))<=3);
+      if(m){ used.add(m._i); g.forEach(x=>x.m=m); } });
+    const exUsed=new Set();
+    rows.forEach(({r,ign,m})=>{ const ex=m&&!exUsed.has(m._i)?(exUsed.add(m._i),m.exec):null;
+      out.push({data:r.data,pago:num(r.valor),exec:ex,obs:[r.desc,r.pagoA].filter(Boolean).join(' · ')+(r.parc&&r.parc!=='1'?` (parcela ${r.parc})`:''),cat:r.cat,orig:m?'mc+app':'mc',_i:m?m._i:null,mcId:r.id,ign}); });
     meds.filter(m=>!used.has(m._i)).forEach(m=>out.push({...m,orig:(d.dataRef&&m.data<d.dataRef)?'so-app':'app'}));
   }
   return out.sort((a,b)=>(a.data||'').localeCompare(b.data||'')||((a.em||0)-(b.em||0)));
@@ -709,7 +720,7 @@ function historicoTab(id,o,c){
     const tg=m.mcId?`<button class="lnk" data-mctg="${esc(m.mcId)}">${m.ign?'contar':'não contar'}</button>`:'';
     return `<tr class="${m.ign?'ign':''}"><td>${fmtDate(m.data)}</td><td class="r num">${brl(num(m.pago),2)}</td><td class="r num">${m.ign?'–':brl(acc,2)}</td><td class="r num">${m.exec!=null?brl(num(m.exec)):'–'}</td><td>${esc(m.obs||'')} ${ORIG[m.orig]||''}${m.cat&&!/empreita/i.test(m.cat)?` <span class="tag">${esc(m.cat)}</span>`:''}</td><td>${tg}${del}</td></tr>`;}).join('');
   const d=c.mc, nSo=c.pags.filter(m=>m.orig==='so-app').length;
-  const mcCard=d?`<div class="card"><h3>Mais Controle</h3><p class="hint">Ligada a <b>${esc(d.obra)}</b> · dados do ERP até ${d.dataRef?fmtDate(d.dataRef):'–'} (lidos em ${d.syncedAt?new Date(d.syncedAt).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):'–'}).
+  const mcCard=d?`<div class="card"><h3>Mais Controle</h3><p class="hint">Ligada a <b>${esc(d.obra)}</b> · dados do ERP até ${d.dataRef?fmtDate(d.dataRef):'–'}${d.etapaFiltrada===false&&!(o.mcIx||[]).length?' · <b style="color:var(--warn)">escolha a etapa em Dados da obra</b>':''} (lidos em ${d.syncedAt?new Date(d.syncedAt).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):'–'}).
       Pago = lançamentos da etapa Mão de obra no ERP + lançamentos só do app. ${nSo?`<b style="color:var(--warn)">${nSo} lançamento(s) do app não aparecem no Mais Controle: conferir.</b>`:''}</p></div>`
     :(Object.keys(MC).length?`<div class="card"><p class="hint">Esta obra ainda não está ligada ao Mais Controle. Ligue em <b>Dados da obra</b> para o pago vir direto do ERP.</p></div>`:'');
   return `${mcCard}<div class="card"><h3>Importar pagamentos do Mais Controle (Excel)</h3>
@@ -749,6 +760,8 @@ function dadosTab(id,o,c){
     <p class="hint" style="margin-top:8px">Prazo do cinza para ${n} casa(s): ${prazoMeses(n).toLocaleString('pt-BR')} meses. Sem data de início, o prazo conta do primeiro pagamento.</p></div>
   <div class="card"><h3>Mais Controle</h3>${Object.keys(MC).length?(()=>{ const sug=mcSugestao(o); const ids=Object.keys(MC).sort((a,b)=>String(MC[a].obra).localeCompare(String(MC[b].obra)));
       return `<label class="f">Obra no Mais Controle<select id="mcObra"><option value="">— não ligada (pago só pelo app) —</option>${ids.map(i=>`<option value="${esc(i)}" ${o.mcObra===i?'selected':''}>${esc(MC[i].obra)}${i===sug&&o.mcObra!==i?' (sugerida)':''} · ${(MC[i].rows||[]).length} lanç.</option>`).join('')}</select></label>
+      ${(()=>{ const d=mcDoc(o); if(!d||d.etapaFiltrada!==false) return ''; const sel=o.mcIx||[], ks=Object.keys(d.etapas||{}).sort((a,b)=>(+a||0)-(+b||0));
+        return `<div style="margin-top:10px"><p class="hint" style="margin-bottom:6px"><b style="color:var(--warn)">O orçamento desta obra não veio do ERP: marque a(s) etapa(s) de Mão de obra.</b></p>${ks.map(k=>{const e=d.etapas[k];return `<label style="display:flex;gap:8px;align-items:center;font-size:14px;margin:4px 0"><input type="checkbox" data-mcix="${esc(k)}" ${sel.includes(k)?'checked':''}> Etapa ${esc(k)}${e.nome?' · '+esc(e.nome):''} · ${e.n} lanç. · ${brl(e.soma,2)}</label>`;}).join('')}</div>`; })()}
       <p class="hint" style="margin-top:6px">Ligada, o pago vem dos lançamentos da etapa Mão de obra no ERP (empreita, materiais do empreiteiro, MEI, ferramentas). Pagamentos registrados aqui que já estão no ERP (mesmo valor, até 3 dias) contam uma vez só.</p>`; })()
     :'<p class="hint">Nenhum dado do Mais Controle recebido ainda. Depois que o script de integração rodar, as obras do ERP aparecem aqui.</p>'}</div>
   <div class="card"><h3>Casas</h3><p class="hint" style="margin-bottom:8px">Área construída de cada casa pelo quadro de áreas do projeto aprovado.</p>
@@ -846,6 +859,7 @@ function bind(){
   document.querySelectorAll('[data-delmed]').forEach(b=>b.onclick=()=>{ if(!confirm('Excluir este pagamento do histórico?')) return; saveObra(id,{medicoes:(o.medicoes||[]).filter((_,i)=>i!==+b.dataset.delmed)}); });
   if(route.tab==='dados') bindFields(o,(f,v)=>saveObra(id,{[f]:v}));
   const mo=$('#mcObra'); if(mo) mo.onchange=()=>saveObra(id,{mcObra:mo.value});
+  document.querySelectorAll('[data-mcix]').forEach(cb=>cb.onchange=()=>{ const k=cb.dataset.mcix, t=(OBRAS[id].mcIx||[]).filter(x=>x!==k); if(cb.checked) t.push(k); saveObra(id,{mcIx:t}); });
   document.querySelectorAll('[data-mctg]').forEach(b=>b.onclick=()=>{ const k=b.dataset.mctg, t=(OBRAS[id].mcToggle||[]).slice(), j=t.indexOf(k); if(j>=0) t.splice(j,1); else t.push(k); saveObra(id,{mcToggle:t}); });
   document.querySelectorAll('[data-cn]').forEach(i=>i.onchange=()=>{const casas=o.casas.slice(); casas[+i.dataset.cn]={...casas[+i.dataset.cn],nome:i.value.trim()}; saveObra(id,{casas});});
   document.querySelectorAll('[data-ca]').forEach(i=>i.onchange=()=>{const casas=o.casas.slice(); casas[+i.dataset.ca]={...casas[+i.dataset.ca],area:num(i.value)}; saveObra(id,{casas});});
@@ -877,7 +891,7 @@ function startRealtime(){
     const ae=document.activeElement; if((ae&&ae.tagName==='INPUT'&&ae.type!=='checkbox'&&ae.type!=='file')||IMPORT) return; render();
   }, e=>toast('Sem acesso às obras: '+e.code)));
   unsub.push(db.collection('cinza_mc').onSnapshot(s=>{
-    MC={}; s.forEach(d=>{ if(d.id.startsWith('_')) return; const x=d.data(); try{ MC[d.id]={obra:x.obra||d.id,rows:JSON.parse(x.rows||'[]'),syncedAt:x.syncedAt||0,dataRef:x.dataRef||''}; }catch(e){} });
+    MC={}; s.forEach(d=>{ if(d.id.startsWith('_')) return; const x=d.data(); try{ MC[d.id]={obra:x.obra||d.id,rows:JSON.parse(x.rows||'[]'),syncedAt:Number(x.syncedAt)||0,dataRef:x.dataRef||'',etapaFiltrada:x.etapaFiltrada!==false,etapas:JSON.parse(x.etapas||'{}')}; }catch(e){} });
     const ae=document.activeElement; if((ae&&ae.tagName==='INPUT'&&ae.type!=='checkbox'&&ae.type!=='file')||IMPORT) return; render();
   }, e=>console.warn('cinza_mc', e.code)));
   unsub.push(db.collection('cinza_config').doc('params').onSnapshot(d=>{ if(d.exists){ const p=d.data(); PARAMS={...DEFAULT_PARAMS,...p,unit:{...DEFAULT_PARAMS.unit,...(p.unit||{})},prazo:{...DEFAULT_PARAMS.prazo,...(p.prazo||{})}}; } render(); }));

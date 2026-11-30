@@ -1,50 +1,45 @@
 /**
  * Mais Controle → Medição do Cinza (IS Engenharia)
- * Rev07.1 · 30/11/2026 (escopo do Drive completo; processa mesmo se o Drive falhar)
+ * Rev07.2 · 30/11/2026
  *
- * Lê a tabela de Lançamentos da "API para Relatórios" do Mais Controle (CSV, login e senha),
- * guarda o CSV bruto no Drive e grava no Firestore (coleção cinza_mc) os lançamentos da
- * etapa "Mão de obra", um documento por obra. O app medicao-cinza.html lê essa coleção.
+ * Lê da "API para Relatórios" do Mais Controle (CSV, login e senha):
+ *   lancamentos       → pagamentos (id_obra, indice_item_orcamento, parcelas…)
+ *   obras             → nome de cada obra (id_obra → nome)
+ *   items-orcamentos  → nome de cada etapa do orçamento (id_obra + índice → "Mão de obra")
+ * Guarda os CSVs no Drive (pasta "Mais Controle API") e grava no Firestore (cinza_mc) os
+ * lançamentos da etapa "Mão de obra" de cada obra, um documento por obra.
  *
  * Funções para rodar à mão (menu Executar):
- *   testar()        → primeira execução: consulta a API (gasta a cota da semana), salva e processa
- *   instalar()      → cria o gatilho de hora em hora (só consulta a API quando a cota renovou)
- *   reprocessar()   → reprocessa o último CSV salvo no Drive, SEM consultar a API
- *   diagnostico()   → mostra no log as colunas do último CSV e como foram lidas (sem valores)
+ *   testar()            consulta a API agora (as 3 tabelas), salva e processa
+ *   buscarAuxiliares()  consulta só obras + orçamentos (usa o CSV de lançamentos já salvo)
+ *   reprocessar()       reprocessa os CSVs salvos no Drive, SEM consultar a API
+ *   diagnostico()       mostra no log as colunas e o resultado da leitura (sem valores)
+ *   amostra()           mostra no log 6 lançamentos "EMPREITA ALAN" com todas as colunas (para conferir datas)
+ *   instalar()          cria o gatilho de hora em hora (só consulta a API quando a cota renovou)
  *
- * Propriedades do script (Configurações do projeto → Propriedades do script):
- *   MC_USUARIO  e-mail da credencial da API (tela Integração do Mais Controle)
- *   MC_SENHA    senha da credencial
- *   PLANO       semanal | diario | hora   (padrão: semanal = API gratuita)
+ * Propriedades do script: MC_USUARIO, MC_SENHA, PLANO (semanal | diario | hora).
  */
 
 const PROJETO_FIREBASE = 'is-lote-pagamentos';
 const COLECAO = 'cinza_mc';
 const API = 'https://api-clientes.maiscontroleerp.com.br/data-exports/';
-const TABELA = 'lancamentos';
+const T_LANC = 'lancamentos', T_OBRAS = 'obras', T_ITENS = 'items-orcamentos';
 const PASTA_DRIVE = 'Mais Controle API';
-const ETAPA_RE = /mao de obra/;          // etapa/item do orçamento que entra na empreita
+const ETAPA_RE = /mao de obra/;   // nome da etapa do orçamento que entra na empreita
 
 /* ======================= ROTINAS ======================= */
 
 function testar() { sincronizar_(true); }
+function sincronizar() { sincronizar_(false); }   // gatilho
 
-function sincronizar() { sincronizar_(false); }   // chamada pelo gatilho
-
-function reprocessar() {
-  const csv = ultimoCsv_();
-  if (!csv) throw new Error('Nenhum CSV salvo no Drive ainda. Rode testar() primeiro.');
-  const P = PropertiesService.getScriptProperties();
-  processar_(csv, P.getProperty('DATA_REF') || '', Number(P.getProperty('LIDO_EM') || Date.now()));
+function buscarAuxiliares() {
+  [T_OBRAS, T_ITENS].forEach(t => { const r = baixar_(t); Logger.log('%s: %s', t, r.ok ? 'ok' : r.msg); });
+  reprocessar();
 }
 
-function diagnostico() {
-  const csv = ultimoCsv_();
-  if (!csv) { Logger.log('Nenhum CSV salvo ainda.'); return; }
-  const t = lerCsv_(csv);
-  Logger.log('Colunas (%s): %s', t.cab.length, t.cab.join(' | '));
-  Logger.log('Mapeamento: %s', JSON.stringify(mapear_(t.cabN)));
-  Logger.log('Linhas: %s', t.linhas.length);
+function reprocessar() {
+  const P = PropertiesService.getScriptProperties();
+  processar_(P.getProperty('DATA_REF') || '', Number(P.getProperty('LIDO_EM') || Date.now()));
 }
 
 function instalar() {
@@ -53,49 +48,73 @@ function instalar() {
   Logger.log('Gatilho criado: sincronizar() de hora em hora. A API só é consultada quando a cota do plano renova.');
 }
 
+function diagnostico() {
+  [T_LANC, T_OBRAS, T_ITENS].forEach(t => {
+    const csv = csvSalvo_(t);
+    if (!csv) { Logger.log('%s: ainda não baixado.', t); return; }
+    const x = lerCsv_(csv);
+    Logger.log('%s · %s linhas · colunas: %s', t, x.linhas.length, x.cab.join(' | '));
+  });
+  const L = csvSalvo_(T_LANC); if (!L) return;
+  Logger.log('Mapa lançamentos: %s', JSON.stringify(mapaLanc_(lerCsv_(L).cabN)));
+  const O = csvSalvo_(T_OBRAS); if (O) Logger.log('Mapa obras: %s', JSON.stringify(mapaObras_(lerCsv_(O).cabN)));
+  const I = csvSalvo_(T_ITENS); if (I) {
+    const x = lerCsv_(I), m = mapaItens_(x.cabN);
+    Logger.log('Mapa orçamentos: %s', JSON.stringify(m));
+    if (m.desc >= 0) {
+      const nomes = {}; x.linhas.forEach(r => { const n = norm_(r[m.desc]); if (ETAPA_RE.test(n)) nomes[n] = (nomes[n] || 0) + 1; });
+      Logger.log('Itens de orçamento com "mão de obra": %s', JSON.stringify(nomes).slice(0, 800));
+    }
+  }
+}
+
+function amostra() {
+  const x = lerCsv_(csvSalvo_(T_LANC)), m = mapaLanc_(x.cabN);
+  const alvo = x.linhas.filter(r => /EMPREITA ALAN/i.test(r[m.desc] || '')).slice(-6);
+  alvo.forEach(r => Logger.log(x.cab.map((c, i) => c + '=' + r[i]).join(' · ')));
+}
+
 /* ======================= COLETA ======================= */
 
 function sincronizar_(forcar) {
   const P = PropertiesService.getScriptProperties();
-  const user = P.getProperty('MC_USUARIO'), pass = P.getProperty('MC_SENHA');
-  if (!user || !pass) throw new Error('Cadastre MC_USUARIO e MC_SENHA nas Propriedades do script.');
   const plano = (P.getProperty('PLANO') || 'semanal').toLowerCase();
   const agora = Date.now();
   const ultima = Number(P.getProperty('ULT_CONSULTA') || 0);
   const bloqueio = Number(P.getProperty('BLOQUEIO_ATE') || 0);
-  const atualizacao = ultimaAtualizacaoErp_(plano, agora);    // quando o ERP gerou os dados mais novos
-
+  const atualizacao = ultimaAtualizacaoErp_(plano, agora);
   if (!forcar) {
     if (agora < bloqueio) return;
     if (ultima && agora < ultima + intervalo_(plano)) return;  // cota ainda não renovou
-    if (ultima && ultima >= atualizacao) return;               // não há dados novos desde a última leitura
+    if (ultima && ultima >= atualizacao) return;               // sem dados novos no ERP
   }
-
-  const resp = UrlFetchApp.fetch(API + TABELA, {
-    headers: { Authorization: 'Basic ' + Utilities.base64Encode(user + ':' + pass) },
-    muteHttpExceptions: true
-  });
-  const cod = resp.getResponseCode();
-  if (cod === 429) {
-    P.setProperty('BLOQUEIO_ATE', String(agora + 6 * 3600e3));
-    gravarMeta_({ erro: 'Mais Controle respondeu 429 (cota do plano esgotada). Nova tentativa em 6 h.', em: agora });
-    Logger.log('429: cota esgotada. Nova tentativa em 6 h.');
-    return;
+  const r = baixar_(T_LANC);
+  if (!r.ok) {
+    if (r.cod === 429) { P.setProperty('BLOQUEIO_ATE', String(agora + 6 * 3600e3)); gravarMeta_({ erro: r.msg, em: agora }); Logger.log(r.msg); return; }
+    throw new Error(r.msg);
   }
-  if (cod === 401) throw new Error('401: login ou senha da API recusados. Confira MC_USUARIO e MC_SENHA.');
-  if (cod !== 200) throw new Error('Mais Controle respondeu ' + cod + ': ' + resp.getContentText().slice(0, 300));
-
-  let csv = resp.getContentText('UTF-8');
-  if (csv.indexOf('�') >= 0) csv = resp.getContentText('ISO-8859-1');
   P.setProperty('ULT_CONSULTA', String(agora));
   P.deleteProperty('BLOQUEIO_ATE');
-
-  const dataRef = isoBrt_(atualizacao);
-  P.setProperty('DATA_REF', dataRef);
+  P.setProperty('DATA_REF', isoBrt_(atualizacao));
   P.setProperty('LIDO_EM', String(agora));
-  // salva antes de processar; se o Drive falhar, processa assim mesmo (a cota já foi gasta)
-  try { salvarCsv_(csv, agora); } catch (e) { Logger.log('AVISO: CSV não foi salvo no Drive (%s). Seguindo com o processamento.', e.message); }
-  processar_(csv, dataRef, agora);
+  [T_OBRAS, T_ITENS].forEach(t => { const x = baixar_(t); if (!x.ok) Logger.log('AVISO: %s não atualizada (%s). Usando a cópia salva.', t, x.msg); });
+  processar_(isoBrt_(atualizacao), agora);
+}
+
+/** Baixa uma tabela e salva no Drive. Não lança erro: devolve {ok, cod, msg}. */
+function baixar_(tabela) {
+  const P = PropertiesService.getScriptProperties();
+  const user = P.getProperty('MC_USUARIO'), pass = P.getProperty('MC_SENHA');
+  if (!user || !pass) return { ok: false, cod: 0, msg: 'Cadastre MC_USUARIO e MC_SENHA nas Propriedades do script.' };
+  const resp = UrlFetchApp.fetch(API + tabela, { headers: { Authorization: 'Basic ' + Utilities.base64Encode(user + ':' + pass) }, muteHttpExceptions: true });
+  const cod = resp.getResponseCode();
+  if (cod === 429) return { ok: false, cod, msg: tabela + ': 429, cota do plano esgotada. Nova tentativa em 6 h.' };
+  if (cod === 401) return { ok: false, cod, msg: tabela + ': 401, login ou senha da API recusados.' };
+  if (cod !== 200) return { ok: false, cod, msg: tabela + ': HTTP ' + cod + ' ' + resp.getContentText().slice(0, 200) };
+  let csv = resp.getContentText('UTF-8');
+  if (csv.indexOf('�') >= 0) csv = resp.getContentText('ISO-8859-1');
+  try { salvarCsv_(tabela, csv); } catch (e) { Logger.log('AVISO: %s não foi salvo no Drive (%s).', tabela, e.message); CACHE_[tabela] = csv; }
+  return { ok: true, cod, msg: 'ok' };
 }
 
 function intervalo_(plano) {
@@ -108,165 +127,180 @@ function intervalo_(plano) {
 function ultimaAtualizacaoErp_(plano, agora) {
   const d = new Date(agora);
   if (plano === 'hora') { d.setUTCMinutes(0, 0, 0); return d.getTime(); }
-  if (plano === 'diario') { // 03:00 BRT = 06:00 UTC
-    d.setUTCHours(6, 0, 0, 0); if (d.getTime() > agora) d.setUTCDate(d.getUTCDate() - 1); return d.getTime();
-  }
-  // semanal: domingo 07:00 BRT = domingo 10:00 UTC
-  d.setUTCHours(10, 0, 0, 0);
-  d.setUTCDate(d.getUTCDate() - d.getUTCDay());
-  if (d.getTime() > agora) d.setUTCDate(d.getUTCDate() - 7);
+  if (plano === 'diario') { d.setUTCHours(6, 0, 0, 0); if (d.getTime() > agora) d.setUTCDate(d.getUTCDate() - 1); return d.getTime(); }
+  d.setUTCHours(10, 0, 0, 0); d.setUTCDate(d.getUTCDate() - d.getUTCDay()); if (d.getTime() > agora) d.setUTCDate(d.getUTCDate() - 7);
   return d.getTime();
 }
-
 function isoBrt_(ms) { return Utilities.formatDate(new Date(ms), 'America/Sao_Paulo', 'yyyy-MM-dd'); }
 
 /* ======================= DRIVE ======================= */
 
+const CACHE_ = {};
 function pasta_() {
-  const P = PropertiesService.getScriptProperties();
-  const id = P.getProperty('PASTA_ID');
+  const P = PropertiesService.getScriptProperties(), id = P.getProperty('PASTA_ID');
   if (id) { try { return DriveApp.getFolderById(id); } catch (e) {} }
-  const f = DriveApp.createFolder(PASTA_DRIVE);
-  P.setProperty('PASTA_ID', f.getId());
-  return f;
+  const f = DriveApp.createFolder(PASTA_DRIVE); P.setProperty('PASTA_ID', f.getId()); return f;
 }
-
-function salvarCsv_(csv, ms) {
-  const nome = TABELA + '_' + Utilities.formatDate(new Date(ms), 'America/Sao_Paulo', 'yyyy-MM-dd_HHmm') + '.csv';
+function salvarCsv_(tabela, csv) {
+  const nome = tabela + '_' + Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd_HHmm') + '.csv';
   const f = pasta_().createFile(nome, csv, MimeType.CSV);
-  PropertiesService.getScriptProperties().setProperty('ULT_ARQUIVO', f.getId());
+  PropertiesService.getScriptProperties().setProperty('ARQ_' + tabela, f.getId());
 }
-
-function ultimoCsv_() {
-  const id = PropertiesService.getScriptProperties().getProperty('ULT_ARQUIVO');
+function csvSalvo_(tabela) {
+  if (CACHE_[tabela]) return CACHE_[tabela];
+  const P = PropertiesService.getScriptProperties();
+  const id = P.getProperty('ARQ_' + tabela) || (tabela === T_LANC ? P.getProperty('ULT_ARQUIVO') : null);  // ULT_ARQUIVO = Rev07.1
   if (!id) return null;
-  return DriveApp.getFileById(id).getBlob().getDataAsString('UTF-8');
+  return (CACHE_[tabela] = DriveApp.getFileById(id).getBlob().getDataAsString('UTF-8'));
 }
 
-/* ======================= LEITURA DO CSV ======================= */
+/* ======================= LEITURA ======================= */
 
-function norm_(s) {
-  return String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
-}
+function norm_(s) { return String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim(); }
 
 function lerCsv_(csv) {
-  csv = csv.replace(/^﻿/, '');
+  csv = String(csv).replace(/^﻿/, '');
   const l1 = csv.split(/\r?\n/, 1)[0] || '';
   const sep = (l1.split(';').length >= l1.split(',').length) ? ';' : ',';
   const m = Utilities.parseCsv(csv, sep);
-  let hi = m.findIndex(r => r.filter(c => String(c).trim()).length >= 3 && r.some(c => /data|valor/.test(norm_(c))));
-  if (hi < 0) hi = 0;
-  const cab = m[hi].map(c => String(c).trim());
-  return { cab, cabN: cab.map(norm_), linhas: m.slice(hi + 1).filter(r => r.some(c => String(c).trim())) };
+  const cab = (m[0] || []).map(c => String(c).trim());
+  return { cab, cabN: cab.map(norm_), linhas: m.slice(1).filter(r => r.some(c => String(c).trim())) };
 }
 
-/** Acha cada campo pelo nome da coluna (tolerante a variações). -1 = não existe. */
-function mapear_(h) {
-  const ach = (inc, exc) => { for (const re of inc) { const i = h.findIndex(x => re.test(x) && !(exc && exc.test(x))); if (i >= 0) return i; } return -1; };
+function achar_(h, inc, exc) { for (const re of inc) { const i = h.findIndex(x => re.test(x) && !(exc && exc.test(x))); if (i >= 0) return i; } return -1; }
+
+function mapaLanc_(h) {
   return {
-    data:   ach([/data.*(pagamento|pagto|baixa|quita|liquida)/, /^data$/, /^data (do )?lancamento/, /^data/], /venc|emiss|cadastr|criac|competencia/),
-    dataAlt: ach([/^data/]),
-    valor:  ach([/valor total/, /valor pago/, /valor (do )?lancamento/, /^valor$/, /^valor/], /juros|desconto|multa|orcad/),
-    pagoA:  ach([/pago a/, /favorecido/, /fornecedor/, /credor/, /^contato/, /beneficiario/]),
-    desc:   ach([/descri/, /historico/]),
-    doc:    ach([/n\.? ?doc/, /documento/]),
-    cat:    ach([/categoria/]),
-    cond:   ach([/condi/]),
-    obra:   ach([/^obra$/, /nome (da )?obra/, /^obra/, /obra$/, /centro de custo/], /etapa|item|id|codigo|cod\./),
-    etapa:  ach([/etapa/, /^item/, /item (do )?orcamento/]),
-    id:     ach([/^id$/, /^id /, /codigo (do )?lancamento/, /^codigo$/, /identificador/]),
-    status: ach([/status/, /situa/]),
-    tipo:   ach([/^tipo/, /natureza/, /operacao/])
+    id: achar_(h, [/^id lancamento$/, /^id$/]),
+    obraId: achar_(h, [/^id obra$/]),
+    cc: achar_(h, [/centro de custo/]),
+    pagoA: achar_(h, [/^fornecedor/, /pago a/, /favorecido/]),
+    desc: achar_(h, [/^descricao/, /descri/]),
+    doc: achar_(h, [/numero documento/, /documento/]),
+    venc: achar_(h, [/^data vencimento/]),
+    comp: achar_(h, [/^data competencia/]),
+    dlanc: achar_(h, [/^data lancamento/]),
+    total: achar_(h, [/^valor total/]),
+    vparc: achar_(h, [/^valor parcela/]),
+    parc: achar_(h, [/numero parcela/, /^parcela/]),
+    cat: achar_(h, [/^categoria/]),
+    cond: achar_(h, [/condicao/]),
+    ix: achar_(h, [/indice item orcamento/, /^indice/])
   };
+}
+function mapaObras_(h) {
+  return { id: achar_(h, [/^id obra$/, /^id$/]), nome: achar_(h, [/^nome obra$/, /^nome$/, /^obra$/, /^nome/, /^titulo/, /^descricao/, /apelido/], /id|cliente|responsavel|engenheiro/) };
+}
+function mapaItens_(h) {
+  return { obraId: achar_(h, [/^id obra$/]), ix: achar_(h, [/^indice item$/, /^indice$/, /^indice/]), desc: achar_(h, [/^descricao item$/, /^descricao$/, /^nome item$/, /^nome$/, /^descri/, /^item$/], /unidade|tipo|id/) };
 }
 
 function numero_(v) {
-  if (typeof v === 'number') return v;
-  let s = String(v == null ? '' : v).trim().replace(/\s|R\$/g, '');
-  if (!s) return 0;
+  let s = String(v == null ? '' : v).trim().replace(/\s|R\$/g, ''); if (!s) return 0;
   if (s.indexOf(',') >= 0) s = s.replace(/\./g, '').replace(',', '.');
   else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
   const x = parseFloat(s); return isFinite(x) ? x : 0;
 }
-
 function dataIso_(v) {
   const s = String(v == null ? '' : v).trim();
   let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); if (m) return m[1] + '-' + m[2] + '-' + m[3];
   m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); if (m) return m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2);
   return '';
 }
-
-function slug_(s) { return norm_(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 120) || 'sem-nome'; }
-
-function hash_(s) {
-  return Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, s, Utilities.Charset.UTF_8)
-    .map(b => ('0' + (b & 255).toString(16)).slice(-2)).join('').slice(0, 16);
-}
+function topo_(ix) { return String(ix || '').trim().split('.')[0]; }
 
 /* ======================= PROCESSAMENTO ======================= */
 
-function processar_(csv, dataRef, lidoEm) {
-  const t = lerCsv_(csv), M = mapear_(t.cabN), avisos = [];
-  const cel = (r, k) => (M[k] >= 0 ? String(r[M[k]] == null ? '' : r[M[k]]).trim() : '');
-  if (M.obra < 0) avisos.push('Coluna de obra não encontrada: todos os lançamentos foram agrupados em "SEM OBRA".');
-  if (M.etapa < 0) avisos.push('Coluna de etapa não encontrada: entraram todos os lançamentos, não só Mão de obra.');
-  if (M.valor < 0 || (M.data < 0 && M.dataAlt < 0)) throw new Error('CSV sem coluna de data ou valor. Rode diagnostico() e mande as colunas.');
+function processar_(dataRef, lidoEm) {
+  const csvL = csvSalvo_(T_LANC);
+  if (!csvL) throw new Error('CSV de lançamentos não encontrado. Rode testar().');
+  const L = lerCsv_(csvL), M = mapaLanc_(L.cabN), avisos = [];
+  if (M.obraId < 0) throw new Error('Coluna id_obra não encontrada. Rode diagnostico().');
+  const hoje = isoBrt_(Date.now());
 
-  const porObra = {}, vistos = {};
-  let lidas = 0, aceitas = 0;
-  t.linhas.forEach(r => {
+  // nomes das obras
+  const nomeObra = {};
+  const csvO = csvSalvo_(T_OBRAS);
+  if (csvO) { const O = lerCsv_(csvO), mo = mapaObras_(O.cabN); if (mo.id >= 0 && mo.nome >= 0) O.linhas.forEach(r => { nomeObra[String(r[mo.id]).trim()] = String(r[mo.nome]).trim(); }); else avisos.push('Tabela de obras sem colunas id/nome reconhecidas.'); }
+  else avisos.push('Tabela de obras não baixada: obras identificadas pelo centro de custo.');
+
+  // nomes das etapas (id_obra|índice → nome normalizado)
+  const nomeIx = {}, obraComOrc = {};
+  const csvI = csvSalvo_(T_ITENS);
+  if (csvI) { const I = lerCsv_(csvI), mi = mapaItens_(I.cabN); if (mi.obraId >= 0 && mi.ix >= 0 && mi.desc >= 0) I.linhas.forEach(r => { const ob = String(r[mi.obraId]).trim(); nomeIx[ob + '|' + String(r[mi.ix]).trim()] = norm_(r[mi.desc]); obraComOrc[ob] = 1; }); else avisos.push('Tabela de orçamentos sem colunas id_obra/índice/descrição reconhecidas.'); }
+  else avisos.push('Tabela de orçamentos não baixada: etapa escolhida no app.');
+
+  const cel = (r, k) => (M[k] >= 0 ? String(r[M[k]] == null ? '' : r[M[k]]).trim() : '');
+  const porObra = {};
+  let lidas = 0, aceitas = 0, futuras = 0;
+  L.linhas.forEach(r => {
     lidas++;
-    if (M.tipo >= 0 && /receita|entrada|credito|recebimento/.test(norm_(cel(r, 'tipo')))) return;
-    if (M.status >= 0 && /aberto|a pagar|pendente|previst|cancel|agendad/.test(norm_(cel(r, 'status')))) return;
-    if (M.etapa >= 0 && !ETAPA_RE.test(norm_(cel(r, 'etapa')))) return;
-    const data = dataIso_(cel(r, 'data')) || dataIso_(cel(r, 'dataAlt'));
-    const valor = Math.round(Math.abs(numero_(cel(r, 'valor'))) * 100) / 100;
-    if (!data || !valor) return;
-    const obra = cel(r, 'obra') || 'SEM OBRA';
-    const row = { data, valor, pagoA: cel(r, 'pagoA'), desc: cel(r, 'desc'), doc: cel(r, 'doc'), cat: cel(r, 'cat'), cond: cel(r, 'cond'), etapa: cel(r, 'etapa') };
-    let id = cel(r, 'id');
-    if (!id) { // sem id no CSV: chave estável pelo conteúdo (+ nº da repetição)
-      const base = [obra, data, valor.toFixed(2), row.pagoA, row.desc, row.doc].join('|');
-      vistos[base] = (vistos[base] || 0) + 1;
-      id = hash_(base + '|' + vistos[base]);
+    const ob = cel(r, 'obraId'); if (!ob) return;
+    const ix = cel(r, 'ix'), top = topo_(ix);
+    const g = porObra[ob] = porObra[ob] || { rows: [], cc: {}, etapas: {}, filtrada: !!obraComOrc[ob] };
+    if (g.filtrada) {
+      const n1 = nomeIx[ob + '|' + top] || '', n2 = nomeIx[ob + '|' + ix] || '';
+      if (!ETAPA_RE.test(n1) && !ETAPA_RE.test(n2)) return;
     }
-    row.id = id;
-    (porObra[obra] = porObra[obra] || []).push(row);
+    const data = dataIso_(cel(r, 'venc')) || dataIso_(cel(r, 'comp')) || dataIso_(cel(r, 'dlanc'));
+    const vp = Math.abs(numero_(cel(r, 'vparc'))), vt = Math.abs(numero_(cel(r, 'total')));
+    const valor = Math.round((vp > 0 ? vp : vt) * 100) / 100;
+    if (!data || !valor) return;
+    if (data > hoje) { futuras++; return; }    // parcela ainda não vencida: não conta como pago
+    const parc = cel(r, 'parc');
+    const id = (cel(r, 'id') || [data, valor, cel(r, 'desc')].join('|')) + (parc ? '-' + parc : '');
+    g.rows.push({ id, data, valor, pagoA: cel(r, 'pagoA'), desc: cel(r, 'desc'), cat: cel(r, 'cat'), ix, parc });
+    const cc = cel(r, 'cc'); if (cc) g.cc[cc] = (g.cc[cc] || 0) + 1;
+    const e = g.etapas[top] = g.etapas[top] || { nome: nomeIx[ob + '|' + top] || '', n: 0, soma: 0 }; e.n++; e.soma = Math.round((e.soma + valor) * 100) / 100;
     aceitas++;
   });
 
-  const writes = Object.keys(porObra).map(obra => {
-    let rows = porObra[obra].sort((a, b) => a.data < b.data ? -1 : 1), json = JSON.stringify(rows);
+  const writes = [], ids = {};
+  Object.keys(porObra).forEach(ob => {
+    const g = porObra[ob]; if (!g.rows.length) return;
+    const ccTop = Object.keys(g.cc).sort((a, b) => g.cc[b] - g.cc[a])[0] || '';
+    const nome = nomeObra[ob] || ccTop || ('Obra ' + ob);
+    let rows = g.rows.sort((a, b) => a.data < b.data ? -1 : 1), json = JSON.stringify(rows);
     while (json.length > 900000 && rows.length > 1) { rows = rows.slice(Math.ceil(rows.length * 0.1)); json = JSON.stringify(rows); }
-    if (rows.length < porObra[obra].length) avisos.push(obra + ': histórico cortado por tamanho (ficaram os mais recentes).');
-    return docWrite_(slug_(obra), { obra: { stringValue: obra }, rows: { stringValue: json }, syncedAt: { integerValue: String(lidoEm) }, dataRef: { stringValue: dataRef } });
+    if (rows.length < g.rows.length) avisos.push(nome + ': histórico cortado por tamanho.');
+    const docId = 'obra-' + String(ob).replace(/[^A-Za-z0-9_-]/g, '');
+    ids[docId] = 1;
+    writes.push(docWrite_(docId, {
+      obra: { stringValue: nome }, obraId: { stringValue: ob }, cc: { stringValue: ccTop },
+      rows: { stringValue: json }, etapaFiltrada: { booleanValue: g.filtrada }, etapas: { stringValue: JSON.stringify(g.etapas) },
+      syncedAt: { integerValue: String(lidoEm) }, dataRef: { stringValue: dataRef }
+    }));
   });
+  // remove documentos antigos (ex.: "sem-obra" da Rev07.1)
+  listarDocs_().forEach(n => { const id = n.split('/').pop(); if (id !== '_meta' && !ids[id]) writes.push({ delete: n }); });
   for (let i = 0; i < writes.length; i += 400) commit_(writes.slice(i, i + 400));
 
-  const meta = { tabela: TABELA, colunas: t.cab, mapa: M, linhasLidas: lidas, linhasMaoDeObra: aceitas, obras: Object.keys(porObra).length, avisos, dataRef, em: lidoEm };
-  gravarMeta_(meta);
-  Logger.log('OK: %s linhas lidas, %s de Mão de obra, %s obras gravadas em %s. Dados do ERP até %s.', lidas, aceitas, writes.length, COLECAO, dataRef);
+  const nFiltr = Object.keys(porObra).filter(o => porObra[o].filtrada && porObra[o].rows.length).length;
+  gravarMeta_({ colunas: L.cab, mapa: M, linhasLidas: lidas, linhasGravadas: aceitas, parcelasFuturas: futuras, obras: Object.keys(ids).length, obrasComEtapaFiltrada: nFiltr, avisos, dataRef, em: lidoEm });
+  Logger.log('OK: %s linhas lidas · %s gravadas (%s parcelas futuras fora) · %s obras (%s com etapa Mão de obra filtrada pelo orçamento). Dados do ERP até %s.', lidas, aceitas, futuras, Object.keys(ids).length, nFiltr, dataRef);
   avisos.forEach(a => Logger.log('AVISO: ' + a));
 }
 
 /* ======================= FIRESTORE (REST) ======================= */
 // Usa o login Google de quem instalou o script (dono do projeto Firebase). Não precisa de chave.
 
-function docWrite_(id, fields) {
-  return { update: { name: 'projects/' + PROJETO_FIREBASE + '/databases/(default)/documents/' + COLECAO + '/' + id, fields } };
-}
+const FS_ = 'https://firestore.googleapis.com/v1/projects/' + PROJETO_FIREBASE + '/databases/(default)/documents';
+function docWrite_(id, fields) { return { update: { name: 'projects/' + PROJETO_FIREBASE + '/databases/(default)/documents/' + COLECAO + '/' + id, fields } }; }
 
 function commit_(writes) {
   if (!writes.length) return;
-  const url = 'https://firestore.googleapis.com/v1/projects/' + PROJETO_FIREBASE + '/databases/(default)/documents:commit';
-  const r = UrlFetchApp.fetch(url, {
-    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
-    payload: JSON.stringify({ writes })
-  });
+  const r = UrlFetchApp.fetch(FS_ + ':commit', { method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, payload: JSON.stringify({ writes }) });
   if (r.getResponseCode() !== 200) throw new Error('Firestore ' + r.getResponseCode() + ': ' + r.getContentText().slice(0, 400));
 }
 
-function gravarMeta_(meta) {
-  commit_([docWrite_('_meta', { json: { stringValue: JSON.stringify(meta) }, em: { integerValue: String(meta.em || Date.now()) } })]);
+function listarDocs_() {
+  const out = []; let tok = '';
+  do {
+    const r = UrlFetchApp.fetch(FS_ + '/' + COLECAO + '?pageSize=300&mask.fieldPaths=obra' + (tok ? '&pageToken=' + encodeURIComponent(tok) : ''), { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } });
+    if (r.getResponseCode() !== 200) return out;
+    const j = JSON.parse(r.getContentText() || '{}'); (j.documents || []).forEach(d => out.push(d.name)); tok = j.nextPageToken || '';
+  } while (tok);
+  return out;
 }
+
+function gravarMeta_(meta) { commit_([docWrite_('_meta', { json: { stringValue: JSON.stringify(meta) }, em: { integerValue: String(meta.em || Date.now()) } })]); }
