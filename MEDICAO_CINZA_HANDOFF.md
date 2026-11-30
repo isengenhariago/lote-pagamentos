@@ -1,6 +1,6 @@
 # Medição do Cinza – IS Engenharia · Handoff para Claude Code
 
-> Versão atual: **Rev05 (19/10/2026)** · arquivo `medicao-cinza.html`
+> Versão atual: **Rev07 (30/11/2026)** · arquivo `medicao-cinza.html`
 > Repositório: `isengenhariago/lote-pagamentos` (GitHub Pages, branch `main`, raiz)
 > URL: https://isengenhariago.github.io/lote-pagamentos/medicao-cinza.html
 > Responsável: Iago Felipe Tomaz Serbeto (RT) · Eng. Civil · CREA 1017361932D-GO
@@ -38,6 +38,7 @@ Usuários: Iago e Emily (admin geral), Igor Gomes Rosa e Fernando Nogueira (enge
 - Coleções desta página:
   - `cinza_obras/{obraId}`: um documento por obra.
   - `cinza_config/params`: parâmetros globais.
+  - `cinza_mc/{slug-da-obra}`: lançamentos da etapa Mão de obra vindos do Mais Controle (gravados pelo Apps Script, ver `integracao-mais-controle/`). `cinza_mc/_meta` guarda colunas lidas, avisos e erros da última sincronização.
 - No cliente: `ALLOWED_EMAILS` (quem entra) e `ADMIN_EMAILS` (quem vê Parâmetros e os botões de excluir). Hoje as duas listas têm os 4 e-mails. **Essas listas não são segurança.** Quem garante o acesso são as regras do Firestore.
 
 ### Regras do Firestore (versão publicada)
@@ -100,6 +101,8 @@ Na leitura, o app mescla o que está salvo com `DEFAULT_PARAMS`. Um campo novo s
   semana: 0,                     // pedido digitado à mão (só quando não há equipe)
   incConf: true,                 // incluir conferência na imagem da medição
   medicoes: [ { data, solicitado, pago, exec, obs, periodo, equipe, ajuste, origem:"mais controle"?, by, em } ],
+  mcObra: "arthur-1-q112-l09",   // id do doc em cinza_mc (Rev07); vazio = pago só pelo app
+  mcToggle: ["<id>"],           // lançamentos do ERP com a regra padrão invertida (multa entra / outro sai)
   updatedAt, updatedBy, criadoEm
 }
 ```
@@ -140,7 +143,9 @@ valorCasa  = area × rm2Of(o) (+ adicPequena se area < limPequena)
 execCasa   = Σ p2[item] × peso[item] × valorCasa
 contrato   = Σ valorCasa + Σ extras
 executado  = Σ execCasa + Σ extra × pct
-pago       = Σ medicoes.pago
+pago       = Σ pagamentos(o) não ignorados
+             sem mcObra: Σ medicoes.pago
+             com mcObra: lançamentos do ERP + medicoes sem par no ERP (par = mesmo valor, |Δdata| ≤ 3 dias)
 semana     = total da equipe (Σ diárias × valor + ajuste) se houver equipe, senão o.semana
 diff       = pago + semana − executado
 status:
@@ -195,6 +200,11 @@ O alerta **nunca trava** o fluxo: ele só avisa para conferir.
 - [ ] Migrar as obras em andamento da planilha antiga: IS 7, IS 8, TML 1, GUILHERME 1 (arrimo de R$ 9.000 como extra), GOMES 5, JAINEVON 1, ARTHUR 1 (já cadastrada).
 
 ---
+
+## 8.1 Histórico de revisões
+
+- **Rev06 (30/11/2026):** a medição da semana recalcula enquanto você digita; trocar a função não apaga mais as diárias. O `onSnapshot` atualiza o objeto da obra em vez de substituí-lo, o que acaba com as closures que gravavam dados velhos.
+- **Rev07 (30/11/2026):** integração com o Mais Controle (API para Relatórios → Apps Script → `cinza_mc`), conciliação no Histórico, vínculo da obra em Dados. A importação por Excel passa a pré-marcar todas as linhas, porque o export já vem filtrado pela etapa Mão de obra; só as multas ficam desmarcadas.
 
 ## 9. Bugs a corrigir (preencher)
 

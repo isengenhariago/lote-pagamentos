@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
 <!--
-  MEDIÇÃO DO CINZA – IS ENGENHARIA · Rev06 (30/11/2026)
+  MEDIÇÃO DO CINZA – IS ENGENHARIA · Rev07 (30/11/2026)
   Hospedagem: GitHub Pages (isengenhariago/lote-pagamentos). Dados: Firebase is-lote-pagamentos.
   Coleções: cinza_obras/{obraId} · cinza_config/params
   Para incluir alguém: e-mail em ALLOWED_EMAILS (e ADMIN_EMAILS) abaixo E nas regras do Firestore.
@@ -163,6 +163,11 @@ table.t{width:100%;border-collapse:collapse;font-size:14px}
 .t select{border:1px solid var(--line);border-radius:5px;padding:6px;background:var(--paper);color:var(--ink)}
 .del{background:none;border:0;color:var(--bad);font-size:18px;line-height:1}
 .tag{font-size:11px;font-weight:700;padding:2px 6px;border-radius:4px;background:var(--bg);color:var(--muted);white-space:nowrap}
+.t td.num{white-space:nowrap}
+.tag.mc{background:var(--ok-bg);color:var(--ok)}
+.tag.wn{background:var(--warn-bg);color:var(--warn)}
+.t tr.ign td{color:var(--muted);text-decoration:line-through}
+.lnk{background:none;border:0;color:var(--blue);font-size:12px;font-weight:700;padding:0;cursor:pointer;white-space:nowrap}
 
 .chart{width:100%;height:auto;display:block}
 .toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--navy);color:#fff;padding:10px 16px;border-radius:6px;font-size:14px;z-index:50;opacity:0;transition:opacity .2s;pointer-events:none}
@@ -268,6 +273,7 @@ const DEMO = !firebaseConfig.projectId;
 let db=null, auth=null, user=null, isAdmin=false;
 let PARAMS = JSON.parse(JSON.stringify(DEFAULT_PARAMS));
 let OBRAS = {};
+let MC = {};   // cinza_mc: pagamentos do Mais Controle por obra (gravados pelo script do Apps Script)
 let route = {v:'list'};
 let unsub = [];
 let IMPORT = null; // {rows:[...]} em revisão
@@ -320,7 +326,7 @@ function calc(o){
   let contratoExtras=0, execExtras=0;
   EXTRAS.forEach(e=>{ const v=extraValor(o,e); contratoExtras+=v; execExtras+=v*(num(o.extras?.[e.k]?.pct)||0); });
   const contrato=contratoCasas+contratoExtras, exec=execCasas+execExtras;
-  const meds=(o.medicoes||[]).slice().sort((a,b)=>(a.data||'').localeCompare(b.data||''));
+  const pags=pagamentos(o), meds=pags.filter(m=>!m.ign);
   const pago=meds.reduce((a,m)=>a+num(m.pago),0);
   const semana=(o.equipe&&o.equipe.length)?medTotal(o):num(o.semana);
   const diff=pago+semana-exec;           // >0 pagamento à frente da obra; <0 empreiteiro com saldo a receber
@@ -340,10 +346,33 @@ function calc(o){
     const pE=exec/contrato; const atraso=Math.round(dec - pE*pdias);
     prazo={ini,meses:pm,dias:pdias,fim:iso(fim),dec,pDec:dec/pdias,atraso,inicioInformado:!!o.inicio};
   }
-  return {contrato,exec,pago,semana,diff,tolV,st,tit,det,lib,meds,prazo,
+  return {contrato,exec,pago,semana,diff,tolV,st,tit,det,lib,meds,pags,prazo,mc:mcDoc(o),
           saldo:contrato-pago, restante:contrato-exec,
           pExec: contrato?exec/contrato:0, pPago: contrato?pago/contrato:0, pSem: contrato?(pago+semana)/contrato:0};
 }
+/* ---------- pagamentos: app + Mais Controle conciliados ----------
+   Com a obra ligada ao Mais Controle (o.mcObra), o pago vem do ERP (etapa Mão de obra, todas as categorias).
+   Lançamento do app com mesmo valor e data até 3 dias de um lançamento do ERP conta uma vez só.
+   Lançamento só do app: conta (semana corrente, ferramenta etc.); se for anterior à última atualização do ERP, fica sinalizado. */
+function mcDoc(o){ return (o&&o.mcObra&&MC[o.mcObra])||null; }
+function mcIgnorado(o,r){ const def=/multa/i.test(r.desc||''); return def!==(o.mcToggle||[]).includes(r.id); }
+function pagamentos(o){
+  const meds=(o.medicoes||[]).map((m,i)=>({...m,_i:i,pago:num(m.pago)}));
+  const d=mcDoc(o), out=[];
+  if(!d){ meds.forEach(m=>out.push({...m,orig:m.origem==='mais controle'?'xls':'app'})); }
+  else{
+    const used=new Set();
+    (d.rows||[]).slice().sort((a,b)=>(a.data||'').localeCompare(b.data||'')).forEach(r=>{
+      const ign=mcIgnorado(o,r); let best=null, bd=99;
+      if(!ign) meds.forEach(m=>{ if(used.has(m._i)||Math.abs(m.pago-num(r.valor))>0.005) return; const dd=Math.abs(dayDiff(m.data,r.data)); if(dd<=3&&dd<bd){bd=dd;best=m;} });
+      if(best) used.add(best._i);
+      out.push({data:r.data,pago:num(r.valor),exec:best?best.exec:null,obs:[r.desc,r.pagoA].filter(Boolean).join(' · '),cat:r.cat,orig:best?'mc+app':'mc',_i:best?best._i:null,mcId:r.id,ign});
+    });
+    meds.filter(m=>!used.has(m._i)).forEach(m=>out.push({...m,orig:(d.dataRef&&m.data<d.dataRef)?'so-app':'app'}));
+  }
+  return out.sort((a,b)=>(a.data||'').localeCompare(b.data||'')||((a.em||0)-(b.em||0)));
+}
+function mcSugestao(o){ const k=String(o.nomeCurto||'').trim().toUpperCase(); if(!k) return ''; const ids=Object.keys(MC).filter(id=>String(MC[id].obra||'').toUpperCase().includes(k)); return ids.length===1?ids[0]:''; }
 function prazoTxt(p){
   if(!p) return {v:'–',cls:'',s:'informe o início do cinza (Dados da obra)'};
   const a=p.atraso;
@@ -383,7 +412,11 @@ function seedDemo(){
   const full=Object.fromEntries(['marc','esc','conc_est','bald','imp'].map(k=>[k,1]));
   const casas=[0,1,2].map(k=>({nome:'Casa 0'+(k+1),area:[84.6,84.6,83.24][k],p2:{...full,alv_casa:.75}}));
   OBRAS['demo1']=normalizeObra({nomeCurto:'ARTHUR 1',quadra:'112',lote:'09',bairro:'RES ITAIPÚ',empreiteiro:'Alan',engenheiro:'Igor Rosa',inicio:'2026-08-20',casas,extras:{},semana:'',
-    medicoes:[['2026-09-04',650],['2026-09-18',1510],['2026-09-21',2500],['2026-10-02',3750]].map(([d,v])=>({data:d,solicitado:v,pago:v,obs:'exemplo'})),updatedAt:Date.now(),updatedBy:'demo'});
+    mcObra:'demo-arthur-1',
+    medicoes:[['2026-09-04',650],['2026-09-04',1861.89],['2026-09-18',1510],['2026-09-21',2500],['2026-10-02',3750],['2026-10-07',8000],['2026-10-09',2240],['2026-10-16',4200],['2026-10-23',4000],['2026-10-30',800],['2026-10-30',2760]].map(([d,v])=>({data:d,solicitado:v,pago:v,obs:'MEDIÇAO EMPREITA ALAN',origem:'mais controle'}))
+      .concat([{data:'2026-11-27',solicitado:5000,pago:5000,exec:60190,obs:'Medição 23/11/2026 a 27/11/2026'}]),updatedAt:Date.now(),updatedBy:'demo'});
+  const R=[['2026-11-27',5000,'JOSEMAR XAVIER DE JESUS','MEDIÇAO EMPREITA ALAN','Mão de Obra Empreita'],['2026-11-26',259.9,'LR COMERCIO DE PEÇAS PARA VEICULO','MEDIÇAO EMPREITA ALAN','Mão de Obra Empreita'],['2026-11-26',123,'ALX COMERCIO DE AREIA E BRITA','MATERIAIS ALEX','Mão de Obra Terceirizada'],['2026-11-20',5980,'JOSEMAR XAVIER DE JESUS','MEDIÇAO EMPREITA ALAN','Mão de Obra Empreita'],['2026-11-13',7400,'JOSEMAR XAVIER DE JESUS','MEDIÇAO EMPREITA ALAN','Mão de Obra Empreita'],['2026-11-06',5000,'JOSEMAR XAVIER DE JESUS','MEDIÇAO EMPREITA ALAN','Mão de Obra Empreita'],['2026-10-30',800,'Alan Carlos Xavier de Castro','MEDIÇAO EMPREITA ALAN PARTE 2','Mão de Obra Empreita'],['2026-10-30',2760,'Alan Carlos Xavier de Castro','MEDIÇAO EMPREITA ALAN','Mão de Obra Empreita'],['2026-10-23',4000,'JOSEMAR XAVIER DE JESUS','MEDIÇAO EMPREITA ALAN','Mão de Obra Empreita'],['2026-10-22',310,'ALX COMERCIO DE AREIA E BRITA','MATERIAIS ALEX','Materiais'],['2026-10-19',87.05,'SIMPLES NACIONAL','MEDIÇAO EMPREITA BOLETO MEI ALAN','Documentação, taxas e impostos'],['2026-10-16',4200,'JOSEMAR XAVIER DE JESUS','MEDIÇAO EMPREITA ALAN','Mão de Obra Empreita'],['2026-10-14',1194.84,'ZÊNITE DISTR. MAT. P CONSTRUÇÃO','Materiais hidrossanitários e ferramentas','Materiais'],['2026-10-09',270,'ALX COMERCIO DE AREIA E BRITA','MATERIAIS ALEX','Materiais'],['2026-10-09',2240,'JOSEMAR XAVIER DE JESUS','MEDIÇAO EMPREITA ALAN','Mão de Obra Empreita'],['2026-10-07',8000,'Alan Carlos Xavier de Castro','MEDIÇAO EMPREITA ALAN','Mão de Obra Empreita'],['2026-10-02',3750,'Alan Carlos Xavier de Castro','MEDIÇAO EMPREITA ALAN','Mão de Obra Empreita'],['2026-09-21',2500,'Alan Carlos Xavier de Castro','MEDIÇAO EMPREITA ALAN MURO DE ARRIMO','Mão de Obra Empreita'],['2026-09-18',1510,'JOSEMAR XAVIER DE JESUS','MEDIÇAO EMPREITA ALAN','Mão de Obra Empreita'],['2026-09-04',650,'JOSEMAR XAVIER DE JESUS','MEDIÇAO EMPREITA ALAN','Mão de Obra Empreita']];
+  MC['demo-arthur-1']={obra:'ARTHUR 1 - Q112 L09',syncedAt:Date.now(),dataRef:'2026-11-29',rows:R.map(([data,valor,pagoA,desc,cat],k)=>({id:'d'+k,data,valor,pagoA,desc,cat}))};
 }
 
 /* ===================== IMPORTAÇÃO MAIS CONTROLE ===================== */
@@ -411,7 +444,7 @@ function parseMaisControle(buf, o){
   rows.slice(hi+1).forEach(r=>{
     const data=xlsDate(r[cD]), valor=num(r[cV]); if(!data||!valor) return;
     const cat=cC>=0?String(r[cC]):'', desc=cDe>=0?String(r[cDe]):'', pagoA=cP>=0?String(r[cP]):'';
-    const mo=/m[aã]o de obra/i.test(cat) && !/multa/i.test(desc);
+    const mo=!/multa/i.test(desc);   // o export já vem filtrado por obra + etapa Mão de obra: materiais, MEI e ferramentas também contam
     const dup=exist.has(data+'|'+valor.toFixed(2));
     out.push({data,valor,cat,desc,pagoA,dup,sel:mo&&!dup});
   });
@@ -669,13 +702,21 @@ function medTexto(o,c){
 }
 function historicoTab(id,o,c){
   if(IMPORT) return importView(o);
-  let acc=0; const rows=c.meds.map(m=>{acc+=num(m.pago); const idx=(o.medicoes||[]).indexOf(m);
-    return `<tr><td>${fmtDate(m.data)}</td><td class="r num">${brl(num(m.pago),2)}</td><td class="r num">${brl(acc,2)}</td><td class="r num">${m.exec!=null?brl(num(m.exec)):'–'}</td><td>${esc(m.obs||'')} ${m.origem==='mais controle'?'<span class="tag">Mais Controle</span>':''}</td><td>${(isAdmin||DEMO)?`<button class="del" data-delmed="${idx}" aria-label="Excluir">×</button>`:''}</td></tr>`;}).join('');
-  return `<div class="card"><h3>Importar pagamentos do Mais Controle</h3>
-    <p class="hint">Financeiro &gt; Lançamentos da obra, exportado em Excel. Lançamentos de "Mão de Obra" vêm marcados; os já lançados aqui (mesma data e valor) ficam desmarcados.</p>
+  const ORIG={mc:'<span class="tag mc">Mais Controle</span>','mc+app':'<span class="tag mc">Mais Controle + app</span>',xls:'<span class="tag">Mais Controle (Excel)</span>',app:'',
+    'so-app':'<span class="tag wn" title="Lançado no app e não encontrado no Mais Controle até a última atualização">não está no Mais Controle</span>'};
+  let acc=0; const rows=c.pags.map(m=>{ if(!m.ign) acc+=num(m.pago);
+    const del=(m._i!=null&&m.orig!=='mc+app'&&(isAdmin||DEMO))?`<button class="del" data-delmed="${m._i}" aria-label="Excluir">×</button>`:'';
+    const tg=m.mcId?`<button class="lnk" data-mctg="${esc(m.mcId)}">${m.ign?'contar':'não contar'}</button>`:'';
+    return `<tr class="${m.ign?'ign':''}"><td>${fmtDate(m.data)}</td><td class="r num">${brl(num(m.pago),2)}</td><td class="r num">${m.ign?'–':brl(acc,2)}</td><td class="r num">${m.exec!=null?brl(num(m.exec)):'–'}</td><td>${esc(m.obs||'')} ${ORIG[m.orig]||''}${m.cat&&!/empreita/i.test(m.cat)?` <span class="tag">${esc(m.cat)}</span>`:''}</td><td>${tg}${del}</td></tr>`;}).join('');
+  const d=c.mc, nSo=c.pags.filter(m=>m.orig==='so-app').length;
+  const mcCard=d?`<div class="card"><h3>Mais Controle</h3><p class="hint">Ligada a <b>${esc(d.obra)}</b> · dados do ERP até ${d.dataRef?fmtDate(d.dataRef):'–'} (lidos em ${d.syncedAt?new Date(d.syncedAt).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):'–'}).
+      Pago = lançamentos da etapa Mão de obra no ERP + lançamentos só do app. ${nSo?`<b style="color:var(--warn)">${nSo} lançamento(s) do app não aparecem no Mais Controle: conferir.</b>`:''}</p></div>`
+    :(Object.keys(MC).length?`<div class="card"><p class="hint">Esta obra ainda não está ligada ao Mais Controle. Ligue em <b>Dados da obra</b> para o pago vir direto do ERP.</p></div>`:'');
+  return `${mcCard}<div class="card"><h3>Importar pagamentos do Mais Controle (Excel)</h3>
+    <p class="hint">Obras &gt; obra &gt; etapa Mão de obra &gt; Lançamentos, exportado em Excel. Todas as linhas vêm marcadas (materiais, MEI e ferramentas da etapa contam como empreita), menos multas e as já lançadas aqui (mesma data e valor).</p>
     <div class="row-btns"><input type="file" id="impFile" accept=".xlsx,.xls,.csv"></div></div>
   <div class="card"><h3>Curva pago × executado</h3>${chart(c.meds,c)}</div>
-  <div class="card"><h3>Pagamentos registrados</h3><div class="wrap"><table class="t"><thead><tr><th>Data</th><th class="r">Pago</th><th class="r">Acumulado</th><th class="r">Executado na data</th><th>Obs.</th><th></th></tr></thead><tbody>${rows||'<tr><td colspan="6" class="hint">Nenhum pagamento registrado.</td></tr>'}</tbody></table></div></div>`;
+  <div class="card"><h3>Pagamentos</h3><div class="wrap"><table class="t"><thead><tr><th>Data</th><th class="r">Pago</th><th class="r">Acumulado</th><th class="r">Executado na data</th><th>Obs.</th><th></th></tr></thead><tbody>${rows||'<tr><td colspan="6" class="hint">Nenhum pagamento registrado.</td></tr>'}</tbody></table></div></div>`;
 }
 function importView(o){
   const rs=IMPORT.rows, tot=rs.filter(r=>r.sel).reduce((a,r)=>a+r.valor,0), n=rs.filter(r=>r.sel).length;
@@ -706,6 +747,10 @@ function dadosTab(id,o,c){
   const n=(o.casas||[]).length;
   return `<div class="card"><h3>Identificação</h3>${obraFields(o)}
     <p class="hint" style="margin-top:8px">Prazo do cinza para ${n} casa(s): ${prazoMeses(n).toLocaleString('pt-BR')} meses. Sem data de início, o prazo conta do primeiro pagamento.</p></div>
+  <div class="card"><h3>Mais Controle</h3>${Object.keys(MC).length?(()=>{ const sug=mcSugestao(o); const ids=Object.keys(MC).sort((a,b)=>String(MC[a].obra).localeCompare(String(MC[b].obra)));
+      return `<label class="f">Obra no Mais Controle<select id="mcObra"><option value="">— não ligada (pago só pelo app) —</option>${ids.map(i=>`<option value="${esc(i)}" ${o.mcObra===i?'selected':''}>${esc(MC[i].obra)}${i===sug&&o.mcObra!==i?' (sugerida)':''} · ${(MC[i].rows||[]).length} lanç.</option>`).join('')}</select></label>
+      <p class="hint" style="margin-top:6px">Ligada, o pago vem dos lançamentos da etapa Mão de obra no ERP (empreita, materiais do empreiteiro, MEI, ferramentas). Pagamentos registrados aqui que já estão no ERP (mesmo valor, até 3 dias) contam uma vez só.</p>`; })()
+    :'<p class="hint">Nenhum dado do Mais Controle recebido ainda. Depois que o script de integração rodar, as obras do ERP aparecem aqui.</p>'}</div>
   <div class="card"><h3>Casas</h3><p class="hint" style="margin-bottom:8px">Área construída de cada casa pelo quadro de áreas do projeto aprovado.</p>
     <div class="wrap"><table class="t"><thead><tr><th>Casa</th><th class="r">Área (m²)</th><th class="r">Valor</th><th></th></tr></thead><tbody>${casas}</tbody></table></div>
     <div class="row-btns"><button class="btn ghost" id="addCasa">Adicionar casa</button></div></div>
@@ -800,6 +845,8 @@ function bind(){
   };
   document.querySelectorAll('[data-delmed]').forEach(b=>b.onclick=()=>{ if(!confirm('Excluir este pagamento do histórico?')) return; saveObra(id,{medicoes:(o.medicoes||[]).filter((_,i)=>i!==+b.dataset.delmed)}); });
   if(route.tab==='dados') bindFields(o,(f,v)=>saveObra(id,{[f]:v}));
+  const mo=$('#mcObra'); if(mo) mo.onchange=()=>saveObra(id,{mcObra:mo.value});
+  document.querySelectorAll('[data-mctg]').forEach(b=>b.onclick=()=>{ const k=b.dataset.mctg, t=(OBRAS[id].mcToggle||[]).slice(), j=t.indexOf(k); if(j>=0) t.splice(j,1); else t.push(k); saveObra(id,{mcToggle:t}); });
   document.querySelectorAll('[data-cn]').forEach(i=>i.onchange=()=>{const casas=o.casas.slice(); casas[+i.dataset.cn]={...casas[+i.dataset.cn],nome:i.value.trim()}; saveObra(id,{casas});});
   document.querySelectorAll('[data-ca]').forEach(i=>i.onchange=()=>{const casas=o.casas.slice(); casas[+i.dataset.ca]={...casas[+i.dataset.ca],area:num(i.value)}; saveObra(id,{casas});});
   document.querySelectorAll('[data-delcasa]').forEach(b=>b.onclick=()=>{ if(!confirm('Remover esta casa e o avanço lançado nela?')) return; route.casa=0; saveObra(id,{casas:o.casas.filter((_,i)=>i!==+b.dataset.delcasa)}); });
@@ -829,6 +876,10 @@ function startRealtime(){
     const novo={}; s.forEach(d=>{ const n=normalizeObra(d.data()), cur=OBRAS[d.id]; if(cur){ Object.keys(cur).forEach(k=>delete cur[k]); Object.assign(cur,n); novo[d.id]=cur; } else novo[d.id]=n; }); OBRAS=novo;
     const ae=document.activeElement; if((ae&&ae.tagName==='INPUT'&&ae.type!=='checkbox'&&ae.type!=='file')||IMPORT) return; render();
   }, e=>toast('Sem acesso às obras: '+e.code)));
+  unsub.push(db.collection('cinza_mc').onSnapshot(s=>{
+    MC={}; s.forEach(d=>{ if(d.id.startsWith('_')) return; const x=d.data(); try{ MC[d.id]={obra:x.obra||d.id,rows:JSON.parse(x.rows||'[]'),syncedAt:x.syncedAt||0,dataRef:x.dataRef||''}; }catch(e){} });
+    const ae=document.activeElement; if((ae&&ae.tagName==='INPUT'&&ae.type!=='checkbox'&&ae.type!=='file')||IMPORT) return; render();
+  }, e=>console.warn('cinza_mc', e.code)));
   unsub.push(db.collection('cinza_config').doc('params').onSnapshot(d=>{ if(d.exists){ const p=d.data(); PARAMS={...DEFAULT_PARAMS,...p,unit:{...DEFAULT_PARAMS.unit,...(p.unit||{})},prazo:{...DEFAULT_PARAMS.prazo,...(p.prazo||{})}}; } render(); }));
 }
 function init(){
