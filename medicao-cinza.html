@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
 <!--
-  MEDIÇÃO DO CINZA – IS ENGENHARIA · Rev05 (19/10/2026)
+  MEDIÇÃO DO CINZA – IS ENGENHARIA · Rev06 (30/11/2026)
   Hospedagem: GitHub Pages (isengenhariago/lote-pagamentos). Dados: Firebase is-lote-pagamentos.
   Coleções: cinza_obras/{obraId} · cinza_config/params
   Para incluir alguém: e-mail em ALLOWED_EMAILS (e ADMIN_EMAILS) abaixo E nas regras do Firestore.
@@ -356,9 +356,9 @@ function prazoTxt(p){
 function newObra(f){ return {nome:'', nomeCurto:f.nomeCurto||'', quadra:f.quadra||'', lote:f.lote||'', bairro:f.bairro||'', empreiteiro:f.empreiteiro||'', engenheiro:f.engenheiro||'', inicio:f.inicio||'',
   casas:[{nome:'Casa 01',area:'',p2:{}}], extras:{}, medicoes:[], semana:'', criadoEm:Date.now()}; }
 function clean(o){ const c=JSON.parse(JSON.stringify(o)); c.nome=tituloObra(o); return c; }
-async function saveObra(id, patch){
+async function saveObra(id, patch, quiet){
   const o=OBRAS[id]; Object.assign(o,patch); o.updatedAt=Date.now(); o.updatedBy=user?.email||'demo'; o.nome=tituloObra(o);
-  if(DEMO){ render(); return; }
+  if(DEMO){ if(!quiet) setTimeout(render,0); return; }
   try{ await db.collection('cinza_obras').doc(id).set(clean(o)); }
   catch(e){ toast('Não salvou: '+e.message); }
 }
@@ -435,7 +435,7 @@ const chipTxt={ok:'OK',warn:'Atenção',bad:'Alerta',na:'Sem dados'};
 
 function render(){
   const app=$('#app');
-  const ae=document.activeElement; const keep=ae&&ae.id?ae.id:null;
+  const ae=document.activeElement; let keep=null; if(ae&&ae!==document.body){ if(ae.id) keep='#'+CSS.escape(ae.id); else { const d=[...ae.attributes].find(x=>x.name.startsWith('data-')); if(d) keep=`[${d.name}="${CSS.escape(d.value)}"]`; } }
   if(!DEMO && !user){ app.innerHTML=loginView(); $('#loginBtn').onclick=login; return; }
   if(route.v==='list') app.innerHTML=listView();
   else if(route.v==='nova') app.innerHTML=novaView();
@@ -443,7 +443,7 @@ function render(){
   else if(route.v==='params') app.innerHTML=paramsView();
   else { route={v:'list'}; app.innerHTML=listView(); }
   bind();
-  if(keep){ const el=document.getElementById(keep); if(el&&el.tagName==='INPUT'){ el.focus(); const L=el.value.length; try{el.setSelectionRange(L,L);}catch(e){} } }
+  if(keep){ const el=document.querySelector(keep); if(el){ el.focus({preventScroll:true}); if(el.tagName==='INPUT'){ const L=el.value.length; try{el.setSelectionRange(L,L);}catch(e){} } } }
 }
 function loginView(){
   return `<div class="login"><h2>Medição do Cinza</h2><p>Entre com a conta Google cadastrada na IS.</p><button class="btn blue" id="loginBtn">Entrar com Google</button></div>`;
@@ -569,11 +569,11 @@ function medicaoTab(id,o,c){
   const col=c.st==='ok'?'ok':c.st==='na'?'muted':(c.st==='bad'?'bad':'warn');
   const per=o.periodo||periodoPadrao(); const eq=o.equipe||[];
   const rows=eq.map((r,i)=>`<tr>
-    <td><select data-eqf="${i}" aria-label="Função">${FUNCOES.map(f=>`<option ${r.funcao===f?'selected':''}>${f}</option>`).join('')}</select></td>
+    <td><select id="eqf${i}" data-eqf="${i}" aria-label="Função">${FUNCOES.map(f=>`<option ${r.funcao===f?'selected':''}>${f}</option>`).join('')}</select></td>
     <td><input class="w" id="eqn${i}" data-eqn="${i}" value="${esc(r.nome||'')}" placeholder="Nome"></td>
     <td class="r"><input id="eqd${i}" data-eqd="${i}" inputmode="decimal" style="width:60px" value="${r.diarias!==''&&r.diarias!=null?String(r.diarias).replace('.',','):''}"></td>
     <td class="r"><input id="eqv${i}" data-eqv="${i}" inputmode="decimal" style="width:80px" value="${r.valor!==''&&r.valor!=null?String(r.valor).replace('.',','):''}"></td>
-    <td class="r num">${brl(num(r.diarias)*num(r.valor),2)}</td>
+    <td class="r num" id="eqt${i}">${brl(num(r.diarias)*num(r.valor),2)}</td>
     <td><button class="del" data-eqdel="${i}" aria-label="Remover">×</button></td></tr>`).join('');
   const tot=medTotal(o);
   return `<div class="card"><h3>Medição semanal do empreiteiro</h3>
@@ -582,7 +582,7 @@ function medicaoTab(id,o,c){
     <tbody>${rows||'<tr><td colspan="6" class="hint">Cadastre a equipe uma vez: nas próximas semanas só muda o número de diárias.</td></tr>'}</tbody></table></div>
     <div class="row-btns"><button class="btn ghost" id="eqAdd">+ Adicionar profissional</button><button class="btn ghost" id="eqZero">Zerar diárias</button></div>
     <div class="grid2" style="margin-top:10px"><label class="f">Ajuste (+ acréscimo / − desconto, R$)<input id="ajV" inputmode="decimal" value="${o.ajuste?.valor?String(o.ajuste.valor).replace('.',','):''}"></label><label class="f">Motivo do ajuste<input id="ajO" value="${esc(o.ajuste?.obs||'')}" placeholder="ex.: adiantamento, material descontado"></label></div>
-    <div class="lib"><span>Total da medição</span><span class="v">${brl(tot,2)}</span></div>
+    <div class="lib"><span>Total da medição</span><span class="v" id="medTot">${brl(tot,2)}</span></div>
     ${eq.length?'':`<label class="f" style="margin-top:6px">Ou digite só o valor pedido (R$)<input class="big-in num" id="semana" inputmode="decimal" value="${o.semana?num(o.semana).toLocaleString('pt-BR'):''}" placeholder="0"></label>`}
   </div>
   <div class="card"><h3>Conferência com a obra</h3>
@@ -759,16 +759,23 @@ function bind(){
   document.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{const extras={...(o.extras||{})}; extras[b.dataset.x]={...(extras[b.dataset.x]||{}),pct:+b.dataset.v}; saveSoon(id,{extras});});
   const se=$('#semana'); if(se){ se.onchange=()=>saveObra(id,{semana:num(se.value)}); }
   // equipe da medição
-  const eqSet=(i,k,v)=>{const equipe=(o.equipe||[]).map(r=>({...r})); equipe[i][k]=v; saveObra(id,{equipe});};
+  // sempre lê OBRAS[id] na hora do evento (o snapshot pode ter trocado o objeto)
+  const eqCur=()=>(OBRAS[id].equipe||[]).map(r=>({...r}));
+  let eqTimer=null;
+  const eqLive=()=>{ const ob=OBRAS[id]; (ob.equipe||[]).forEach((r,i)=>{const td=$('#eqt'+i); if(td) td.textContent=brl(num(r.diarias)*num(r.valor),2);}); const mt=$('#medTot'); if(mt) mt.textContent=brl(medTotal(ob),2); const mp=$('#mPago'); if(mp){const t=medTotal(ob); mp.value=t?t.toLocaleString('pt-BR',{minimumFractionDigits:2}):'';} };
+  const eqSet=(i,k,v,quiet)=>{ const equipe=eqCur(); if(!equipe[i]) return; equipe[i][k]=v; OBRAS[id].equipe=equipe; eqLive();
+    clearTimeout(eqTimer);
+    if(quiet){ eqTimer=setTimeout(()=>saveObra(id,{equipe:eqCur()},true),800); return; }
+    saveObra(id,{equipe},true); setTimeout(()=>{ if(route.v==='obra'&&route.id===id) render(); },0); };
   document.querySelectorAll('[data-eqf]').forEach(e=>e.onchange=()=>eqSet(+e.dataset.eqf,'funcao',e.value));
-  document.querySelectorAll('[data-eqn]').forEach(e=>e.onchange=()=>eqSet(+e.dataset.eqn,'nome',e.value.trim()));
-  document.querySelectorAll('[data-eqd]').forEach(e=>e.onchange=()=>eqSet(+e.dataset.eqd,'diarias',num(e.value)));
-  document.querySelectorAll('[data-eqv]').forEach(e=>e.onchange=()=>eqSet(+e.dataset.eqv,'valor',num(e.value)));
-  document.querySelectorAll('[data-eqdel]').forEach(b=>b.onclick=()=>saveObra(id,{equipe:(o.equipe||[]).filter((_,i)=>i!==+b.dataset.eqdel)}));
-  const ea=$('#eqAdd'); if(ea) ea.onclick=()=>{const eq=o.equipe||[]; const last=eq[eq.length-1]; saveObra(id,{equipe:[...eq,{funcao:last?last.funcao:'Encarregado',nome:'',diarias:'',valor:last?last.valor:''}],periodo:o.periodo||periodoPadrao()});};
-  const ez=$('#eqZero'); if(ez) ez.onclick=()=>saveObra(id,{equipe:(o.equipe||[]).map(r=>({...r,diarias:''}))});
+  document.querySelectorAll('[data-eqn]').forEach(e=>{e.oninput=()=>eqSet(+e.dataset.eqn,'nome',e.value.trim(),true); e.onchange=()=>eqSet(+e.dataset.eqn,'nome',e.value.trim());});
+  document.querySelectorAll('[data-eqd]').forEach(e=>{e.oninput=()=>eqSet(+e.dataset.eqd,'diarias',e.value.trim()===''?'':num(e.value),true); e.onchange=()=>eqSet(+e.dataset.eqd,'diarias',e.value.trim()===''?'':num(e.value));});
+  document.querySelectorAll('[data-eqv]').forEach(e=>{e.oninput=()=>eqSet(+e.dataset.eqv,'valor',num(e.value),true); e.onchange=()=>eqSet(+e.dataset.eqv,'valor',num(e.value));});
+  document.querySelectorAll('[data-eqdel]').forEach(b=>b.onclick=()=>saveObra(id,{equipe:eqCur().filter((_,i)=>i!==+b.dataset.eqdel)}));
+  const ea=$('#eqAdd'); if(ea) ea.onclick=()=>{const eq=eqCur(); const last=eq[eq.length-1]; saveObra(id,{equipe:[...eq,{funcao:last?last.funcao:'Encarregado',nome:'',diarias:'',valor:last?last.valor:''}],periodo:o.periodo||periodoPadrao()});};
+  const ez=$('#eqZero'); if(ez) ez.onclick=()=>saveObra(id,{equipe:eqCur().map(r=>({...r,diarias:''}))});
   const pd=$('#perDe'), pa=$('#perAte'); if(pd){ pd.onchange=pa.onchange=()=>saveObra(id,{periodo:{de:pd.value,ate:pa.value}}); }
-  const aV=$('#ajV'), aO=$('#ajO'); if(aV){ aV.onchange=aO.onchange=()=>saveObra(id,{ajuste:{valor:num(aV.value),obs:aO.value.trim()}}); }
+  const aV=$('#ajV'), aO=$('#ajO'); if(aV){ aV.oninput=()=>{ OBRAS[id].ajuste={valor:num(aV.value),obs:aO.value.trim()}; eqLive(); }; aV.onchange=aO.onchange=()=>{ saveObra(id,{ajuste:{valor:num(aV.value),obs:aO.value.trim()}}); setTimeout(()=>{ if(route.v==='obra'&&route.id===id) render(); },0); }; }
   const ic2=$('#incConf'); if(ic2) ic2.onchange=()=>saveObra(id,{incConf:ic2.checked});
   const img=$('#medImg');
   if(img){
@@ -819,7 +826,7 @@ function login(){ auth.signInWithPopup(new firebase.auth.GoogleAuthProvider()).c
 function startRealtime(){
   unsub.forEach(f=>f()); unsub=[];
   unsub.push(db.collection('cinza_obras').onSnapshot(s=>{
-    OBRAS={}; s.forEach(d=>OBRAS[d.id]=normalizeObra(d.data()));
+    const novo={}; s.forEach(d=>{ const n=normalizeObra(d.data()), cur=OBRAS[d.id]; if(cur){ Object.keys(cur).forEach(k=>delete cur[k]); Object.assign(cur,n); novo[d.id]=cur; } else novo[d.id]=n; }); OBRAS=novo;
     const ae=document.activeElement; if((ae&&ae.tagName==='INPUT'&&ae.type!=='checkbox'&&ae.type!=='file')||IMPORT) return; render();
   }, e=>toast('Sem acesso às obras: '+e.code)));
   unsub.push(db.collection('cinza_config').doc('params').onSnapshot(d=>{ if(d.exists){ const p=d.data(); PARAMS={...DEFAULT_PARAMS,...p,unit:{...DEFAULT_PARAMS.unit,...(p.unit||{})},prazo:{...DEFAULT_PARAMS.prazo,...(p.prazo||{})}}; } render(); }));
