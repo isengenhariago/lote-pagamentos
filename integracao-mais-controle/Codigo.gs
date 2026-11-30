@@ -1,6 +1,6 @@
 /**
  * Mais Controle → Medição do Cinza (IS Engenharia)
- * Rev07.2 · 30/11/2026
+ * Rev07.3 · 30/11/2026
  *
  * Lê da "API para Relatórios" do Mais Controle (CSV, login e senha):
  *   lancamentos       → pagamentos (id_obra, indice_item_orcamento, parcelas…)
@@ -15,6 +15,7 @@
  *   reprocessar()       reprocessa os CSVs salvos no Drive, SEM consultar a API
  *   diagnostico()       mostra no log as colunas e o resultado da leitura (sem valores)
  *   amostra()           mostra no log 6 lançamentos "EMPREITA ALAN" com todas as colunas (para conferir datas)
+ *   conferir()          lista o que foi gravado para uma obra (padrão ARTHUR 1) com o total, para comparar com o ERP
  *   instalar()          cria o gatilho de hora em hora (só consulta a API quando a cota renovou)
  *
  * Propriedades do script: MC_USUARIO, MC_SENHA, PLANO (semanal | diario | hora).
@@ -66,6 +67,18 @@ function diagnostico() {
       Logger.log('Itens de orçamento com "mão de obra": %s', JSON.stringify(nomes).slice(0, 800));
     }
   }
+}
+
+function conferir() {
+  const BUSCA = 'ARTHUR 1';   // troque pelo nome (ou parte do nome) da obra que quer conferir
+  const r = UrlFetchApp.fetch(FS_ + '/' + COLECAO + '?pageSize=300', { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } });
+  const docs = (JSON.parse(r.getContentText() || '{}').documents || []).filter(d => d.fields && d.fields.obra && d.fields.obra.stringValue.toUpperCase().indexOf(BUSCA.toUpperCase()) >= 0);
+  if (!docs.length) { Logger.log('Nenhuma obra com "%s". Obras gravadas: veja diagnostico().', BUSCA); return; }
+  docs.forEach(d => {
+    const rows = JSON.parse(d.fields.rows.stringValue), tot = rows.reduce((a, x) => a + x.valor, 0);
+    Logger.log('%s (id %s) · %s lançamentos · total R$ %s · etapas %s', d.fields.obra.stringValue, d.fields.obraId.stringValue, rows.length, tot.toFixed(2), d.fields.etapas.stringValue);
+    rows.forEach(x => Logger.log('%s · %s · %s · %s · %s · ix %s%s', x.data, x.valor.toFixed(2), x.desc, x.pagoA, x.cat, x.ix, x.parc && x.parc !== '1' ? ' · parcela ' + x.parc : ''));
+  });
 }
 
 function amostra() {
