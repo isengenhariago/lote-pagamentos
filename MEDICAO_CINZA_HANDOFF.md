@@ -1,6 +1,6 @@
 # Medição do Cinza – IS Engenharia · Handoff para Claude Code
 
-> Versão atual: **Rev07 (30/11/2026)** · arquivo `medicao-cinza.html`
+> Versão atual: **Rev08 (30/11/2026)** · arquivo `medicao-cinza.html`
 > Repositório: `isengenhariago/lote-pagamentos` (GitHub Pages, branch `main`, raiz)
 > URL: https://isengenhariago.github.io/lote-pagamentos/medicao-cinza.html
 > Responsável: Iago Felipe Tomaz Serbeto (RT) · Eng. Civil · CREA 1017361932D-GO
@@ -102,6 +102,8 @@ Na leitura, o app mescla o que está salvo com `DEFAULT_PARAMS`. Um campo novo s
   incConf: true,                 // incluir conferência na imagem da medição
   medicoes: [ { data, solicitado, pago, exec, obs, periodo, equipe, ajuste, origem:"mais controle"?, by, em } ],
   mcObra: "arthur-1-q112-l09",   // id do doc em cinza_mc (Rev07); vazio = pago só pelo app
+  mcAuto: true, mcManual: false,  // Rev08: ligada automaticamente / escolhida à mão (auto não sobrescreve manual)
+  mcIx: ["3"],                  // etapas escolhidas à mão, só quando o orçamento não veio do ERP
   mcToggle: ["<id>"],           // lançamentos do ERP com a regra padrão invertida (multa entra / outro sai)
   updatedAt, updatedBy, criadoEm
 }
@@ -205,6 +207,7 @@ O alerta **nunca trava** o fluxo: ele só avisa para conferir.
 
 - **Rev06 (30/11/2026):** a medição da semana recalcula enquanto você digita; trocar a função não apaga mais as diárias. O `onSnapshot` atualiza o objeto da obra em vez de substituí-lo, o que acaba com as closures que gravavam dados velhos.
 - **Rev07 (30/11/2026):** integração com o Mais Controle (API para Relatórios → Apps Script → `cinza_mc`), conciliação no Histórico, vínculo da obra em Dados. A importação por Excel passa a pré-marcar todas as linhas, porque o export já vem filtrado pela etapa Mão de obra; só as multas ficam desmarcadas.
+- **Rev08 (30/11/2026):** ligação automática da obra ao Mais Controle quando o nome curto aparece, como palavra inteira, em uma única obra do ERP. Grava `mcObra` e `mcAuto` com `update()`. A escolha manual grava `mcManual` e nunca é sobrescrita.
 
 ## 9. Bugs a corrigir (preencher)
 

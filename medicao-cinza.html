@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
 <!--
-  MEDIÇÃO DO CINZA – IS ENGENHARIA · Rev07 (30/11/2026)
+  MEDIÇÃO DO CINZA – IS ENGENHARIA · Rev08 (30/11/2026)
   Hospedagem: GitHub Pages (isengenhariago/lote-pagamentos). Dados: Firebase is-lote-pagamentos.
   Coleções: cinza_obras/{obraId} · cinza_config/params
   Para incluir alguém: e-mail em ALLOWED_EMAILS (e ADMIN_EMAILS) abaixo E nas regras do Firestore.
@@ -383,7 +383,19 @@ function pagamentos(o){
   }
   return out.sort((a,b)=>(a.data||'').localeCompare(b.data||'')||((a.em||0)-(b.em||0)));
 }
-function mcSugestao(o){ const k=String(o.nomeCurto||'').trim().toUpperCase(); if(!k) return ''; const ids=Object.keys(MC).filter(id=>String(MC[id].obra||'').toUpperCase().includes(k)); return ids.length===1?ids[0]:''; }
+// nome curto como palavra inteira no nome da obra do ERP ("ARTHUR 1" casa com "RES.ITAIPU - ARTHUR 1", não com "ARTHUR 10")
+const mcNorm=s=>' '+String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim()+' ';
+function mcSugestao(o){ const k=mcNorm(o.nomeCurto); if(k.trim()==='') return ''; const ids=Object.keys(MC).filter(id=>mcNorm(MC[id].obra).includes(k)); return ids.length===1?ids[0]:''; }
+/* liga sozinho as obras sem vínculo quando a sugestão é única; escolha manual (mcManual) nunca é sobrescrita */
+let autoLinkFeito=new Set();
+function autoLink(){
+  if(!Object.keys(MC).length||!Object.keys(OBRAS).length) return;
+  const lig=[];
+  Object.keys(OBRAS).forEach(id=>{ const o=OBRAS[id]; if(o.mcObra||o.mcManual||autoLinkFeito.has(id)) return; const sug=mcSugestao(o); if(!sug) return;
+    autoLinkFeito.add(id); o.mcObra=sug; o.mcAuto=true; lig.push(o.nomeCurto||id);
+    if(!DEMO) db.collection('cinza_obras').doc(id).update({mcObra:sug,mcAuto:true}).catch(e=>console.warn('autoLink',e.code)); });
+  if(lig.length){ toast(`${lig.length} obra(s) ligada(s) ao Mais Controle: ${lig.join(', ')}`); setTimeout(render,0); }
+}
 function prazoTxt(p){
   if(!p) return {v:'–',cls:'',s:'informe o início do cinza (Dados da obra)'};
   const a=p.atraso;
@@ -762,6 +774,7 @@ function dadosTab(id,o,c){
       return `<label class="f">Obra no Mais Controle<select id="mcObra"><option value="">— não ligada (pago só pelo app) —</option>${ids.map(i=>`<option value="${esc(i)}" ${o.mcObra===i?'selected':''}>${esc(MC[i].obra)}${i===sug&&o.mcObra!==i?' (sugerida)':''} · ${(MC[i].rows||[]).length} lanç.</option>`).join('')}</select></label>
       ${(()=>{ const d=mcDoc(o); if(!d||d.etapaFiltrada!==false) return ''; const sel=o.mcIx||[], ks=Object.keys(d.etapas||{}).sort((a,b)=>(+a||0)-(+b||0));
         return `<div style="margin-top:10px"><p class="hint" style="margin-bottom:6px"><b style="color:var(--warn)">O orçamento desta obra não veio do ERP: marque a(s) etapa(s) de Mão de obra.</b></p>${ks.map(k=>{const e=d.etapas[k];return `<label style="display:flex;gap:8px;align-items:center;font-size:14px;margin:4px 0"><input type="checkbox" data-mcix="${esc(k)}" ${sel.includes(k)?'checked':''}> Etapa ${esc(k)}${e.nome?' · '+esc(e.nome):''} · ${e.n} lanç. · ${brl(e.soma,2)}</label>`;}).join('')}</div>`; })()}
+      ${o.mcAuto&&o.mcObra?'<p class="hint" style="margin-top:6px;color:var(--ok)"><b>Ligada automaticamente pelo nome da obra. Confira se é a obra certa.</b></p>':''}
       <p class="hint" style="margin-top:6px">Ligada, o pago vem dos lançamentos da etapa Mão de obra no ERP (empreita, materiais do empreiteiro, MEI, ferramentas). Pagamentos registrados aqui que já estão no ERP (mesmo valor, até 3 dias) contam uma vez só.</p>`; })()
     :'<p class="hint">Nenhum dado do Mais Controle recebido ainda. Depois que o script de integração rodar, as obras do ERP aparecem aqui.</p>'}</div>
   <div class="card"><h3>Casas</h3><p class="hint" style="margin-bottom:8px">Área construída de cada casa pelo quadro de áreas do projeto aprovado.</p>
@@ -858,7 +871,7 @@ function bind(){
   };
   document.querySelectorAll('[data-delmed]').forEach(b=>b.onclick=()=>{ if(!confirm('Excluir este pagamento do histórico?')) return; saveObra(id,{medicoes:(o.medicoes||[]).filter((_,i)=>i!==+b.dataset.delmed)}); });
   if(route.tab==='dados') bindFields(o,(f,v)=>saveObra(id,{[f]:v}));
-  const mo=$('#mcObra'); if(mo) mo.onchange=()=>saveObra(id,{mcObra:mo.value});
+  const mo=$('#mcObra'); if(mo) mo.onchange=()=>saveObra(id,{mcObra:mo.value,mcAuto:false,mcManual:true});
   document.querySelectorAll('[data-mcix]').forEach(cb=>cb.onchange=()=>{ const k=cb.dataset.mcix, t=(OBRAS[id].mcIx||[]).filter(x=>x!==k); if(cb.checked) t.push(k); saveObra(id,{mcIx:t}); });
   document.querySelectorAll('[data-mctg]').forEach(b=>b.onclick=()=>{ const k=b.dataset.mctg, t=(OBRAS[id].mcToggle||[]).slice(), j=t.indexOf(k); if(j>=0) t.splice(j,1); else t.push(k); saveObra(id,{mcToggle:t}); });
   document.querySelectorAll('[data-cn]').forEach(i=>i.onchange=()=>{const casas=o.casas.slice(); casas[+i.dataset.cn]={...casas[+i.dataset.cn],nome:i.value.trim()}; saveObra(id,{casas});});
@@ -887,17 +900,18 @@ function login(){ auth.signInWithPopup(new firebase.auth.GoogleAuthProvider()).c
 function startRealtime(){
   unsub.forEach(f=>f()); unsub=[];
   unsub.push(db.collection('cinza_obras').onSnapshot(s=>{
-    const novo={}; s.forEach(d=>{ const n=normalizeObra(d.data()), cur=OBRAS[d.id]; if(cur){ Object.keys(cur).forEach(k=>delete cur[k]); Object.assign(cur,n); novo[d.id]=cur; } else novo[d.id]=n; }); OBRAS=novo;
+    const novo={}; s.forEach(d=>{ const n=normalizeObra(d.data()), cur=OBRAS[d.id]; if(cur){ Object.keys(cur).forEach(k=>delete cur[k]); Object.assign(cur,n); novo[d.id]=cur; } else novo[d.id]=n; }); OBRAS=novo; autoLink();
     const ae=document.activeElement; if((ae&&ae.tagName==='INPUT'&&ae.type!=='checkbox'&&ae.type!=='file')||IMPORT) return; render();
   }, e=>toast('Sem acesso às obras: '+e.code)));
   unsub.push(db.collection('cinza_mc').onSnapshot(s=>{
     MC={}; s.forEach(d=>{ if(d.id.startsWith('_')) return; const x=d.data(); try{ MC[d.id]={obra:x.obra||d.id,rows:JSON.parse(x.rows||'[]'),syncedAt:Number(x.syncedAt)||0,dataRef:x.dataRef||'',etapaFiltrada:x.etapaFiltrada!==false,etapas:JSON.parse(x.etapas||'{}')}; }catch(e){} });
     const ae=document.activeElement; if((ae&&ae.tagName==='INPUT'&&ae.type!=='checkbox'&&ae.type!=='file')||IMPORT) return; render();
+    autoLink();
   }, e=>console.warn('cinza_mc', e.code)));
   unsub.push(db.collection('cinza_config').doc('params').onSnapshot(d=>{ if(d.exists){ const p=d.data(); PARAMS={...DEFAULT_PARAMS,...p,unit:{...DEFAULT_PARAMS.unit,...(p.unit||{})},prazo:{...DEFAULT_PARAMS.prazo,...(p.prazo||{})}}; } render(); }));
 }
 function init(){
-  if(DEMO){ $('#demoBar').hidden=false; seedDemo(); render(); return; }
+  if(DEMO){ $('#demoBar').hidden=false; seedDemo(); render(); autoLink(); return; }
   firebase.initializeApp(firebaseConfig); auth=firebase.auth(); db=firebase.firestore();
   $('#outBtn').onclick=()=>auth.signOut();
   auth.onAuthStateChanged(u=>{
