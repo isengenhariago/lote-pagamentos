@@ -4,7 +4,7 @@ O script lê a tabela **Lançamentos** da *API para Relatórios* do Mais Control
 
 - Roda no Google Apps Script da conta **is.engenhariago@gmail.com**, que é a dona do Firebase. É grátis e não precisa de chave de serviço.
 - A senha da API fica só nas Propriedades do script. Não vai para o GitHub nem para o app.
-- Cada CSV baixado fica salvo no Drive, na pasta **Mais Controle API**. Isso serve de histórico e permite reprocessar sem gastar cota.
+- Cada CSV baixado fica salvo no Drive, na pasta **Mais Controle API** (por isso o script pede acesso ao Drive). Isso serve de histórico e permite reprocessar sem gastar cota.
 
 ## Instalação (uma vez, ~5 min)
 

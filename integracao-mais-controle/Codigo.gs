@@ -1,6 +1,6 @@
 /**
  * Mais Controle → Medição do Cinza (IS Engenharia)
- * Rev07 · 30/11/2026
+ * Rev07.1 · 30/11/2026 (escopo do Drive completo; processa mesmo se o Drive falhar)
  *
  * Lê a tabela de Lançamentos da "API para Relatórios" do Mais Controle (CSV, login e senha),
  * guarda o CSV bruto no Drive e grava no Firestore (coleção cinza_mc) os lançamentos da
@@ -93,7 +93,8 @@ function sincronizar_(forcar) {
   const dataRef = isoBrt_(atualizacao);
   P.setProperty('DATA_REF', dataRef);
   P.setProperty('LIDO_EM', String(agora));
-  salvarCsv_(csv, agora);
+  // salva antes de processar; se o Drive falhar, processa assim mesmo (a cota já foi gasta)
+  try { salvarCsv_(csv, agora); } catch (e) { Logger.log('AVISO: CSV não foi salvo no Drive (%s). Seguindo com o processamento.', e.message); }
   processar_(csv, dataRef, agora);
 }
 
