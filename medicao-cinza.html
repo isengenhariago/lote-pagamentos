@@ -428,8 +428,8 @@ function admTab(id,o){
       <label class="f">R$ por casa padrão (todas as obras)<input id="admCasaPad" inputmode="decimal" value="${num(ADMCFG.admCasa).toLocaleString('pt-BR')}"></label>
     </div>
     <p class="hint" style="margin-top:6px">Pagamentos do Mais Controle com "taxa adm" na descrição, desta obra. Atualiza junto com a integração semanal.</p></div>
-  <div class="card"><h3>Por recebedor</h3><div class="wrap"><table class="t"><thead><tr><th>Recebedor</th><th class="r">Pago</th><th class="r">%</th></tr></thead><tbody>${recs||'<tr><td colspan="3" class="hint">Nenhum pagamento.</td></tr>'}</tbody></table></div></div>
-  <div class="card"><h3>Pagamentos de taxa ADM</h3><div class="wrap"><table class="t"><thead><tr><th>Data</th><th class="r">Pago</th><th class="r">Acumulado</th><th>Recebedor</th><th>Descrição</th></tr></thead><tbody>${pags||'<tr><td colspan="5" class="hint">Nenhum pagamento.</td></tr>'}</tbody></table></div></div>`;
+  <div class="card"><h3>Favorecido (destino do pagamento)</h3><p class="hint" style="margin-bottom:8px">Quem recebeu o Pix que saiu desta obra como taxa ADM. Pode ser empreiteiro de outra obra, fornecedor ou equipe: mostra para onde foi o dinheiro, não quem é dono da taxa.</p><div class="wrap"><table class="t"><thead><tr><th>Favorecido</th><th class="r">Pago</th><th class="r">%</th></tr></thead><tbody>${recs||'<tr><td colspan="3" class="hint">Nenhum pagamento.</td></tr>'}</tbody></table></div></div>
+  <div class="card"><h3>Pagamentos de taxa ADM</h3><div class="wrap"><table class="t"><thead><tr><th>Data</th><th class="r">Pago</th><th class="r">Acumulado</th><th>Favorecido</th><th>Descrição</th></tr></thead><tbody>${pags||'<tr><td colspan="5" class="hint">Nenhum pagamento.</td></tr>'}</tbody></table></div></div>`;
 }
 function saveAdmCfg(){ if(DEMO){ render(); return; } db.collection('cinza_adm').doc('_config').set(ADMCFG).then(()=>toast('Taxa ADM salva')).catch(e=>toast('Não salvou: '+e.message)); }
 function prazoTxt(p){
