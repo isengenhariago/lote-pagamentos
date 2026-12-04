@@ -52,6 +52,18 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .sync button{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:8px;padding:6px 10px;font-size:13px}
 
 .resumo{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}
+/* Rev10 */
+.medi{margin-top:8px;padding:7px 10px;border-radius:8px;border:1px solid var(--line);font-size:12px;line-height:1.5}
+.medi.bad{border-color:var(--alerta);background:var(--alerta-lt);color:var(--alerta);font-weight:600}
+.saldos{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:14px;background:var(--surface)}
+.saldos h4{margin:0 0 6px;font-size:13px;letter-spacing:.3px}
+.saldo-l{display:grid;grid-template-columns:1fr 130px;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line);font-size:13px}
+.saldo-l:first-of-type{border-top:none}
+.saldo-l input{width:100%;font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);text-align:right}
+.saldo-l .sub{font-size:11px;color:var(--muted)}
+.saldo-l .neg{color:var(--alerta);font-weight:700}
+.histexp{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;font-size:13px}
+.histexp input{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink)}
 .resumo div{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px}
 .resumo b{display:block;font-family:var(--cond);font-size:22px;font-weight:700}
 .resumo span{font-size:12px;color:var(--muted)}
@@ -233,11 +245,68 @@ for(const k in OBRA_CONTA) delete OBRA_CONTA[k]; FORNECEDORES={}; indexarForn();
 
 const $ = s => document.querySelector(s);
 const brl = v => v.toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
+// Rev10 · dados extras: Medição do Cinza (resumo por obra), Mais Controle (cinza_mc), saldos e agrupamentos desfeitos
+const EXTRA = { cinza:{}, cinzaMc:{}, cinzaOk:false, saldos:{}, separados:new Set() };
+const MO_RE = /m[aã]o de obra/i;
 function conta(it){ return it.contaManual || it.contaMC || OBRA_CONTA[it.obra] || ""; }
+// 1) chave Pix diferente das já pagas a este fornecedor
+function chaveBase(k){ k=String(k||"").trim(); if(!k) return ""; if(/^000201/.test(k)){ const e=emv(k)||{}; return e.chave?soDigitosOuTexto(e.chave):""; } return soDigitosOuTexto(k); }
+function chavesPagas(forn){ const f=norm(forn), s=new Set(); (HIST.itens||[]).forEach(h=>{ if(h.tipo==="Boleto"||norm(h.forn)!==f) return; const k=chaveBase(chave(h)); if(k) s.add(k); }); return s; }
+function chaveNova(it){ if(it.tipo==="Boleto" || !HIST.carregadoEm) return false; if(it.chaveAvulsa && it.confirmada) return false;
+  const k=chaveBase(chave(it)); if(!k) return false; const s=chavesPagas(it.forn); return s.size>0 && !s.has(k); }
+function alertaChaveNova(it, paraIago){ if(!chaveNova(it)) return "";
+  const n=chavesPagas(it.forn).size;
+  if(paraIago) return `<div class="aviso" style="margin-top:8px">⚠ Chave diferente ${n>1?'das '+n+' chaves já pagas':'da chave já paga'} a este fornecedor${it.chaveNovaOk?' · <b>confirmada por ligação pela Emily</b>':' · <b>ainda não confirmada</b>'}.</div>`;
+  return `<div class="aviso" style="margin-top:8px">⚠ Chave Pix diferente ${n>1?'das '+n+' chaves já pagas':'da chave já paga'} a este fornecedor. Pode ser troca de conta ou golpe: confirme por ligação antes de liberar.
+    ${it.status==="aberto"?`<label class="check" style="margin-top:6px"><input type="checkbox" data-chavenova="${it.id}" ${it.chaveNovaOk?'checked':''}> Confirmei a chave nova com o fornecedor por ligação</label>`:''}</div>`; }
+// 2) Mão de obra: compara com a Medição do Cinza (executado x pago)
+function partesMO(it){ const ps = agrupado(it) ? it.composicao : [{obra:it.obra, etapa:it.etapa, valor:+it.valor}]; return ps.filter(p=>MO_RE.test(p.etapa||"")); }
+function diasEntre(a,b){ return Math.abs((new Date(a+"T12:00")-new Date(b+"T12:00"))/864e5); }
+function jaNoMC(p, it){ const rows=EXTRA.cinzaMc[norm(p.obra)]||[]; const d=it.vencISO||HOJE;
+  return rows.some(r=>Math.abs((+r.valor||0)-(+p.valor||0))<0.01 && r.data && diasEntre(r.data,d)<=3); }
+function moNoLote(obraN){ let t=0; st.itens.forEach(i=>{ if(i.status==="recusado") return; partesMO(i).forEach(p=>{ if(norm(p.obra)===obraN && !jaNoMC(p,i)) t+=(+p.valor||0); }); }); return Math.round(t*100)/100; }
+function alertaMedicao(it){ const ps=partesMO(it); if(!ps.length || !EXTRA.cinzaOk) return "";
+  const obras=[...new Set(ps.map(p=>norm(p.obra)))];
+  return obras.map(on=>{ const nomeObra=(ps.find(p=>norm(p.obra)===on)||{}).obra||"";
+    const r=EXTRA.cinza[on];
+    if(!r) return `<div class="medi">Mão de obra · ${esc(nomeObra)}: obra não encontrada na Medição do Cinza (ligue a obra ao Mais Controle lá).</div>`;
+    const lote=moNoLote(on), exc=Math.round((r.pago+lote-r.exec)*100)/100;
+    const quando=r.em?new Date(r.em).toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit"}):"";
+    const base=`Executado ${brl(r.exec)} · pago ${brl(r.pago)} · neste lote ${brl(lote)}`;
+    if(exc>r.tolV) return `<div class="medi bad">⚠ Mão de obra acima do executado na Medição do Cinza (${esc(r.nome||nomeObra)}): ${base} → passa ${brl(exc)}. Conferir em obra antes de pagar (R7).<br><span style="font-weight:400">Medição de ${quando}.</span></div>`;
+    return `<div class="medi">Medição do Cinza · ${esc(r.nome||nomeObra)}: ${base} · ${exc>0?`à frente ${brl(exc)} (dentro da tolerância)`:`saldo a liberar ${brl(-exc)}`} · atualizada ${quando}</div>`; }).join(""); }
+// 4) saldo por conta pagadora
+function saldoDe(c){ const k=norm(c); return Object.entries(EXTRA.saldos).find(([n])=>norm(n)===k)?.[1] || null; }
+function lotePorConta(){ const g={}; st.itens.forEach(i=>{ if(i.status!=="conferido" || i.pago) return; const c=conta(i)||"—"; g[c]=Math.round(((g[c]||0)+(+i.valor||0))*100)/100; }); return g; }
+function saldoTxt(c, aPagar){ const sd=saldoDe(c); if(!sd) return `<span class="sub">saldo não informado</span>`;
+  const resta=Math.round((sd.valor-aPagar)*100)/100, q=sd.em?new Date(sd.em).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}):"";
+  return `Saldo ${brl(sd.valor)} · após o lote <span class="${resta<0?'neg':''}">${brl(resta)}</span>${resta<0?' ⚠ falta saldo':''} <span class="sub">(${esc(q)}${sd.por?' · '+esc(nome(sd.por)):''})</span>`; }
+function painelSaldos(){ if(!st.shared) return "";
+  const lp=lotePorConta(), contas=[...new Set([...st.itens.filter(i=>i.status!=="recusado").map(i=>conta(i)).filter(Boolean)])].sort();
+  if(!contas.length) return "";
+  return `<div class="saldos"><h4>Saldo das contas pagadoras</h4>
+    ${contas.map(c=>{ const sd=saldoDe(c); return `<div class="saldo-l"><div><b>${esc(c)}</b><br>${lp[c]?`No lote: ${brl(lp[c])} · `:''}${saldoTxt(c, lp[c]||0)}</div>
+      <input inputmode="decimal" placeholder="Saldo R$" data-saldo="${esc(c)}" value="${sd?String(sd.valor).replace('.',','):''}"></div>`; }).join("")}
+    <div class="acoes" style="margin-top:8px"><label class="btn">Importar saldos (Excel do Mais Controle)<input type="file" accept=".csv,.xlsx,.xls" data-imp="saldo" hidden></label></div></div>`; }
+async function gravarSaldos(novos){ const atual={...EXTRA.saldos}; Object.entries(novos).forEach(([c,v])=>{ atual[c]={valor:v, em:Date.now(), por:MEU_ID||""}; });
+  EXTRA.saldos=atual; render(); if(DB) try{ await DB.doc("config/saldos").set({contas:atual}); }catch(e){ toast("Saldo não foi salvo ("+((e&&e.code)||"erro")+")"); } }
+// 3) separar pagamento agrupado
+function assinaturaParte(forn, p){ return [norm(forn), norm(p.obra), (+p.valor).toFixed(2), p.idx||""].join("|"); }
+async function separar(it){
+  if(!agrupado(it)) return;
+  const novos=it.composicao.map((p,i)=>{ const {editando, composicao, id, jaPago, ...base}=it;
+    return {...base, id:it.id+"-s"+(i+1), obra:p.obra, etapa:p.etapa||"", valor:+p.valor, composicao:[], status:"aberto", motivo:"", pago:false, pagoPor:"", pagoEm:0}; });
+  const ass=new Set(EXTRA.separados); it.composicao.forEach(p=>ass.add(assinaturaParte(it.forn,p))); EXTRA.separados=ass;
+  if(!DB){ st.itens=st.itens.flatMap(x=>x===it?novos:[x]); render(); toast(novos.length+" pagamentos separados"); return; }
+  try{ for(const n of novos){ const {editando, id, ...d}=n; await DB.doc("pagamentos/"+id).set(limpo(d)); }
+    await DB.doc("pagamentos/"+it.id).delete();
+    await DB.doc("config/separados").set({chaves:[...ass].slice(-500)});
+    toast(novos.length+" pagamentos separados · continuam separados nas próximas importações");
+  }catch(e){ toast("Não consegui separar ("+((e&&e.code)||"erro")+")"); } }
 function chave(it){ if(it.tipo==="Boleto") return soDigitos(it.linha||it.linhaManual||""); return it.chaveAvulsa || it.pixLanc || it.chaveManual || fornCad(it).chave || ""; }
 function fav(it){ return it.favManual || it.favLanc || fornCad(it).fav || (chave(it)?it.forn:""); }
 function ccInvalido(it){ const k=chave(it); return it.tipo!=="Boleto" && /^000201/.test(k) && !ccValido(k); }
-function pronto(it){ if(it.chaveAvulsa && !it.confirmada) return false; if(ccInvalido(it)) return false; if(boletoInvalido(it)) return false; return conta(it) && chave(it) && (it.tipo==="Boleto" || fav(it)); }
+function pronto(it){ if(it.chaveAvulsa && !it.confirmada) return false; if(chaveNova(it) && !it.chaveNovaOk) return false; if(ccInvalido(it)) return false; if(boletoInvalido(it)) return false; return conta(it) && chave(it) && (it.tipo==="Boleto" || fav(it)); }
 function duplicado(it){ const k=chave(it); if(!k || !(it.tipo==="Boleto" || /^000201/.test(k))) return null;
   return st.itens.find(o=>o!==it && o.status!=="recusado" && chave(o)===k) || null; }
 function alertaHist(it, paraIago){ const j=it.jaPago; if(!j) return "";
@@ -323,13 +392,13 @@ function renderEmily(){
     <div class="${pend?'warn':''}"><b>${pend}</b><span>para completar</span></div>
     <div><b>${its.filter(i=>i.status==="aberto"&&pronto(i)).length}</b><span>prontos p/ conferir</span></div>
     <div><b>${conf.filter(i=>!i.pago).length}</b><span>no lote a pagar</span></div>
-  </div>`;
+  </div>${painelSaldos()}`;
   for(const it of ordem){
     const c=conta(it), k=chave(it), f=fav(it), ok=pronto(it);
     const cls = it.status==="recusado"?"rec": it.status==="conferido"?"ok": ok?"":"pend";
     h += `<article class="item ${cls}">
       <div class="linha1"><span class="forn">${esc(it.forn)}</span><span class="valor">${brl(it.valor)}</span></div>
-      <div class="meta">${[esc(it.oc), it.nf?'Doc. '+esc(it.nf):'', 'Obra '+esc(it.obra), esc(it.desc), it.etapa?esc(it.etapa):'', vencTxt(it), it.sol?'pedido por '+esc(it.sol):''].filter(Boolean).join(' · ')}</div>${agrupHtml(it)}${alertaHist(it)}
+      <div class="meta">${[esc(it.oc), it.nf?'Doc. '+esc(it.nf):'', 'Obra '+esc(it.obra), esc(it.desc), it.etapa?esc(it.etapa):'', vencTxt(it), it.sol?'pedido por '+esc(it.sol):''].filter(Boolean).join(' · ')}</div>${agrupHtml(it)}${alertaHist(it)}${alertaChaveNova(it)}${alertaMedicao(it)}
       <div class="campos">
         <div class="campo"><label>Conta pagadora ${it.contaMC?'<span class="auto">do Mais Controle</span>':OBRA_CONTA[it.obra]?'<span class="auto">automático pela obra</span>':''}</label>
           ${c && !it.contaManual ? `<div class="val">${esc(c)}</div>` :
@@ -354,7 +423,7 @@ function renderEmily(){
       ${!ok && it.status==="aberto" && !ccInvalido(it) && !boletoInvalido(it) ? `<div class="aviso">${it.chaveAvulsa&&!it.confirmada?'Chave diferente do cadastro: confirme com o fornecedor antes de liberar. ':''}${!c?'Obra sem conta pagadora cadastrada. ':''}${!k?(it.tipo==="Boleto"?'Boleto sem código (usar | COD: na Descrição). ':'Fornecedor sem chave Pix no cadastro. '):''}Complete para liberar.</div>`:''}
       <div class="acoes">
         ${it.status==="aberto" ? `
-          <button class="btn pri" data-conf="${it.id}" ${ok?'':'disabled'}>Conferido, incluir no lote</button>
+          <button class="btn pri" data-conf="${it.id}" ${ok?'':'disabled'}>Conferido, incluir no lote</button>${agrupado(it)?`<button class="btn" data-separar="${it.id}">Separar (${it.composicao.length} Pix)</button>`:''}
           <select data-mot="${it.id}" aria-label="Motivo da recusa"><option value="">Recusar…</option>
             <option>R1 OC inexistente</option><option>R2 Valor divergente</option><option>R3 Favorecido não confere</option>
             <option>R4 Dados de pagamento incorretos</option><option>R5 Pedido duplicado</option><option>R7 Sem saldo na etapa</option><option>R8 Sem anexo</option></select>`
@@ -374,7 +443,7 @@ function renderEmily(){
 const HIST={itens:[], carregadoEm:0, filtro:"", carregando:false};
 async function carregarHist(){ if(!DB||!DB.recentes||HIST.carregando) return; HIST.carregando=true;
   try{ HIST.itens=await DB.recentes(300); HIST.carregadoEm=Date.now(); }catch(e){ toast("Não consegui carregar o histórico ("+((e&&e.code)||"erro")+")"); }
-  HIST.carregando=false; if(st.modo==="hist") renderHist(); }
+  HIST.carregando=false; if(st.modo==="hist") renderHist(); else renderSeguro(); }
 function renderHist(){
   if(st.telaAcesso){ $("#app").innerHTML=st.telaAcesso; return; }
   if(!DB){ $("#app").innerHTML=`<div class="vazio">Histórico disponível só na versão compartilhada.</div>`; return; }
@@ -383,7 +452,8 @@ function renderHist(){
   const lista=HIST.itens.filter(i=>!f || norm([i.forn,i.obra,i.desc,conta(i),String(i.valor)].join(" ")).includes(f));
   const dias={}; lista.forEach(i=>{ const d=i.pagoEm?new Date(i.pagoEm).toLocaleDateString("pt-BR",{weekday:"short",day:"2-digit",month:"2-digit"}):"sem data"; (dias[d] ||= []).push(i); });
   let h=`<div class="imp"><p>Pagamentos com baixa dada (últimos ${HIST.itens.length}). Busque por fornecedor, obra, conta ou valor.</p>
-    <input id="histBusca" placeholder="Buscar…" value="${esc(HIST.filtro)}" style="width:100%;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink)"></div>`;
+    <input id="histBusca" placeholder="Buscar…" value="${esc(HIST.filtro)}" style="width:100%;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink)">
+    <div class="histexp">Exportar Excel de <input type="date" id="histIni" value="${HIST.ini||HOJE.slice(0,8)+'01'}"> a <input type="date" id="histFim" value="${HIST.fim||HOJE}"> <button class="btn" id="histExp">Exportar</button> <span class="meta">(usa a busca acima como filtro)</span></div></div>`;
   if(!lista.length) h+=`<div class="vazio">Nada encontrado.</div>`;
   for(const [d,arr] of Object.entries(dias)){
     h+=`<section class="conta"><div class="conta-h"><h2>${esc(d)}</h2><div class="tot"><b>${brl(arr.reduce((a,b)=>a+(+b.valor||0),0))}</b>${arr.length} ${arr.length>1?'pagamentos':'pagamento'}</div></div>`;
@@ -394,6 +464,34 @@ function renderHist(){
     h+=`</section>`; }
   $("#app").innerHTML=h;
   const b=document.getElementById("histBusca"); if(b && HIST._foco){ b.focus(); b.setSelectionRange(b.value.length,b.value.length); }
+}
+// 5) exportar histórico (período + filtro da busca) para conferir com o Mais Controle
+async function exportarHist(){
+  if(!DB||!DB.periodo){ toast("Disponível só na versão compartilhada"); return; }
+  if(!window.XLSX){ toast("Biblioteca do Excel não carregou. Recarregue a página."); return; }
+  const ini=$("#histIni").value, fim=$("#histFim").value; HIST.ini=ini; HIST.fim=fim;
+  if(!ini||!fim||fim<ini){ toast("Confira as datas"); return; }
+  toast("Gerando Excel…");
+  try{
+    const t0=new Date(ini+"T00:00").getTime(), t1=new Date(fim+"T00:00").getTime()+864e5;
+    const f=norm(HIST.filtro);
+    const lista=(await DB.periodo(t0,t1)).filter(i=>!f || norm([i.forn,i.obra,i.desc,conta(i),String(i.valor)].join(" ")).includes(f));
+    if(!lista.length){ toast("Nenhum pagamento no período"); return; }
+    const linhas=[];
+    lista.forEach(i=>{ const d=i.pagoEm?new Date(i.pagoEm):null;
+      const partes=(Array.isArray(i.composicao)&&i.composicao.length>1)?i.composicao:[{obra:i.obra, etapa:i.etapa, valor:+i.valor, idx:""}];
+      partes.forEach((p,ix)=>linhas.push({
+        "Data pagamento": d?d.toLocaleDateString("pt-BR"):"", "Hora": d?d.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}):"",
+        "Fornecedor": i.forn||"", "Obra": p.obra||"", "Etapa": p.etapa||"", "Índice MC": p.idx||"", "Descrição": i.desc||"",
+        "Conta pagadora": conta(i), "Tipo": i.tipo||"", "Chave / código": chave(i), "Valor": Math.round((+p.valor||0)*100)/100,
+        "Pix agrupado (total)": partes.length>1&&ix===0?Math.round((+i.valor||0)*100)/100:(partes.length>1?"↑":""),
+        "Pago por": nome(i.pagoPor), "Baixa": i.baixaPor==="export"?"detectada no export":(i.baixaPor?nome(i.baixaPor):""),
+        "Baixa em": i.baixaEm?new Date(i.baixaEm).toLocaleDateString("pt-BR"):"" })); });
+    const ws=XLSX.utils.json_to_sheet(linhas); ws["!cols"]=[{wch:12},{wch:6},{wch:34},{wch:26},{wch:22},{wch:9},{wch:30},{wch:18},{wch:7},{wch:30},{wch:12},{wch:12},{wch:12},{wch:16},{wch:10}];
+    const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Pagamentos");
+    XLSX.writeFile(wb, `Pagamentos_${ini}_a_${fim}.xlsx`);
+    toast(linhas.length+" linhas exportadas");
+  }catch(e){ toast("Não consegui exportar ("+((e&&e.code)||e.message||"erro")+")"); }
 }
 function renderIago(){
   if(st.telaAcesso){ $("#app").innerHTML=st.telaAcesso; $("#rodInfo").innerHTML=""; return; }
@@ -409,12 +507,13 @@ function renderIago(){
     const feita = arr.every(i=>i.pago);
     const tot = arr.reduce((a,b)=>a+b.valor,0);
     h += `<section class="conta ${feita?'feita':''}">
-      <div class="conta-h esq"><div class="tot"><b>${brl(tot)}</b>${arr.length} ${arr.length>1?'pagtos':'pagto'}</div><h2>${esc(c)}</h2></div>`;
+      <div class="conta-h esq"><div class="tot"><b>${brl(tot)}</b>${arr.length} ${arr.length>1?'pagtos':'pagto'}</div><h2>${esc(c)}</h2></div>
+      ${st.shared?`<div class="meta" style="margin:-4px 2px 8px">${saldoTxt(c, arr.filter(i=>!i.pago).reduce((a,b)=>a+b.valor,0))}</div>`:''}`;
     for(const it of arr){
       h += `<div class="pg ${it.pago?'pago':''}">
         <div class="linha1 esq"><span class="valor">${brl(it.valor)}</span><span class="forn">${esc(it.forn)}</span></div>
         ${it.etapa?`<div class="etapa">${esc(it.etapa)}</div>`:''}
-        <div class="meta">${['Obra '+esc(it.obra), esc(it.desc), vencTxt(it)].filter(Boolean).join(' · ')}</div>${agrupHtml(it)}
+        <div class="meta">${['Obra '+esc(it.obra), esc(it.desc), vencTxt(it)].filter(Boolean).join(' · ')}</div>${agrupHtml(it)}${alertaChaveNova(it,true)}${alertaMedicao(it)}
         ${!pronto(it)?'<div class="aviso">Sem chave ou código de pagamento. Confirme com a Emily antes de pagar.</div>':''}${alertaHist(it,true)}
         ${it.tipo==="Boleto"
           ? `${alertaCC(it)}<div class="copiar"><div class="val">Boleto${it.venc?' · vence '+esc(it.venc):''}<br>${esc(chave(it))}</div><button class="btn pri" data-cp="${it.id}" data-q="chave">Copiar código</button></div>`
@@ -471,6 +570,10 @@ const CAMPOS_P = [
  {k:"coment",rot:"Comentários", re:[/comentario/]},
  {k:"parc",  rot:"Parcela", re:[/^parcela$/]},
  {k:"indice",rot:"Índice (junta pagamentos divididos por etapa)", re:[/^indice$/]}
+];
+const CAMPOS_S = [
+ {k:"conta", rot:"Conta bancária", obr:true, re:[/^conta bancaria$/, /^conta$/, /conta/, /banco/]},
+ {k:"saldo", rot:"Saldo atual", obr:true, re:[/saldo atual/, /^saldo$/, /saldo/]}
 ];
 const CAMPOS_F = [
  {k:"nome",   rot:"Nome do fornecedor", obr:true, re:[/nome fantasia/, /^nome$/, /fornecedor/, /razao/]},
@@ -576,9 +679,9 @@ function achaCopiaCola(t){ const s0=String(t||"").replace(/\r?\n/g,""); const i=
 function chaveValida(k){ const t=tipoChave(k); return !!t && !t.startsWith("⚠"); }
 
 function abrirMapa(tipo, file, rows){
-  const hi=acharCabecalho(rows), hs=rows[hi].map(x=>String(x).trim()), campos=tipo==="pag"?CAMPOS_P:CAMPOS_F;
+  const hi=acharCabecalho(rows), hs=rows[hi].map(x=>String(x).trim()), campos=tipo==="pag"?CAMPOS_P:tipo==="saldo"?CAMPOS_S:CAMPOS_F;
   IMP={tipo, file:file.name, rows, hi, hs, campos, map:adivinha(hs,campos)};
-  $("#mpT").textContent = tipo==="pag" ? "Conferir colunas – pagamentos" : "Conferir colunas – fornecedores";
+  $("#mpT").textContent = tipo==="pag" ? "Conferir colunas – pagamentos" : tipo==="saldo" ? "Conferir colunas – saldos das contas" : "Conferir colunas – fornecedores";
   $("#mpInfo").textContent = `${file.name} · ${rows.length-hi-1} linhas. Confira se cada campo aponta para a coluna certa do Mais Controle.`;
   $("#mpCampos").innerHTML = campos.map(c=>`<div><label>${c.rot}${c.obr?' *':''}</label>
     <select data-map="${c.k}"><option value="">(não usar)</option>${hs.map((h,i)=>`<option value="${i}" ${IMP.map[c.k]===i?'selected':''}>${esc(h||'Coluna '+(i+1))}${rows[hi+1]&&rows[hi+1][i]!==undefined&&rows[hi+1][i]!==''?' — ex.: '+esc(String(rows[hi+1][i] instanceof Date?rows[hi+1][i].toLocaleDateString('pt-BR'):rows[hi+1][i]).slice(0,30)):''}</option>`).join("")}</select></div>`).join("");
@@ -590,6 +693,12 @@ async function aplicarImport(){
   if(falta.length){ toast("Escolha a coluna de: "+falta.map(c=>c.rot).join(", ")); return; }
   const g=(r,k)=> IMP.map[k]==null ? "" : r[IMP.map[k]];
   const linhas = IMP.rows.slice(IMP.hi+1);
+  if(IMP.tipo==="saldo"){
+    const novos={}; for(const r of linhas){ const c=String(g(r,"conta")).trim(), v=num(g(r,"saldo")); if(c && !isNaN(v)) novos[c]=Math.round(v*100)/100; }
+    $("#mapa").classList.remove("on");
+    if(!Object.keys(novos).length){ toast("Nenhum saldo encontrado. Confira as colunas."); return; }
+    await gravarSaldos(novos); toast(Object.keys(novos).length+" saldos atualizados"); return;
+  }
   if(IMP.tipo==="forn"){
     const novo={}; let n=0, tot=0;
     for(const r of linhas){ const nome=String(g(r,"nome")).trim(); if(!nome) continue; tot++;
@@ -638,8 +747,9 @@ async function aplicarImport(){
   // Obras diferentes nunca se juntam (pedido da Emilly, 04/12/2026): cada obra é um Pix separado.
   const pagDe = it => it.tipo==="Boleto" ? soDigitos(it.linha) : soDigitosOuTexto(it.pixLanc || it.chaveCad || "");
   const parte = it => it.partes || [{etapa:it.etapa, valor:it.valor, obra:it.obra, idx:it.idx||"", desc:it.desc}];
+  const separado = it => (it.partes||[{obra:it.obra, valor:it.valor, idx:it.idx||""}]).some(p=>EXTRA.separados.has(assinaturaParte(it.forn,p)));
   const juntar=(lista, chaveDe)=>{ const out=[], por={};
-    for(const it of lista){ const k=chaveDe(it); if(!k){ out.push(it); continue; }
+    for(const it of lista){ const k=separado(it)?"":chaveDe(it); if(!k){ out.push(it); continue; }
       const g0=por[k];
       if(!g0){ it.partes = parte(it); por[k]=it; out.push(it); }
       else { g0.valor=Math.round((g0.valor+it.valor)*100)/100; g0.partes.push(...parte(it));
@@ -671,7 +781,7 @@ async function aplicarImport(){
 }
 // ---------- LOTE COMPARTILHADO (db) ----------
 const DATA_KEYS=["oc","nf","obra","etapa","cpf","forn","desc","valor","tipo","linha","pixLanc","favLanc","venc","vencISO","contaMC","chaveCad","favCad","composicao"];
-const ESTADO_KEYS=["status","motivo","pago","pagoPor","pagoEm","conferidoPor","conferidoEm","chaveAvulsa","confirmada","contaManual","chaveManual","favManual","linhaManual"];
+const ESTADO_KEYS=["status","motivo","pago","pagoPor","pagoEm","conferidoPor","conferidoEm","chaveAvulsa","confirmada","contaManual","chaveManual","favManual","linhaManual","chaveNovaOk"];
 let DB=null, USER=null, MEU_ID=null, NOMES={}, RENDER_PENDENTE=false;
 const FILA={};
 function hash(str,seed){ let h=seed>>>0; for(let i=0;i<str.length;i++){ h=Math.imul(h^str.charCodeAt(i),2654435761); } return (h>>>0).toString(36); }
@@ -735,6 +845,7 @@ function adaptar(fs){ return {
     const hits=q.docs.map(d=>d.data()).filter(d=>(d.pagoEm||0)>=lim).sort((a,b)=>(b.pagoEm||0)-(a.pagoEm||0));
     return hits[0]||null; },
   recentes: async (n)=> (await fs.collection("historico").orderBy("pagoEm","desc").limit(n).get()).docs.map(d=>({...d.data(), id:d.id})),
+  periodo: async (ini,fim)=> (await fs.collection("historico").where("pagoEm",">=",ini).where("pagoEm","<",fim).orderBy("pagoEm").get()).docs.map(d=>({...d.data(), id:d.id})),
   collection:(p)=>({ onSnapshot:(next,err)=>fs.collection(p).onSnapshot(qs=>next({docs:qs.docs.map(d=>({id:d.id, exists:true, data:()=>d.data()}))}), err) }),
   doc:(p)=>{ const r=fs.doc(p); return {
     set:(d)=>r.set(d), update:(d)=>r.update(d), delete:()=>r.delete(),
@@ -768,6 +879,12 @@ function iniciarCompartilhado(){
       st.itens=snap.docs.map(d=>({...d.data(), id:d.id, editando:(prev[d.id]||{}).editando||false}));
       st.carregando=false; renderSeguro();
     }, e=>{ st.carregando=false; toast(e&&e.code==="permission-denied"?"Sem permissão: confira as regras do Firestore.":"Conexão com o lote perdida. Recarregue a página."); render(); }));
+    // Rev10: saldos, agrupamentos desfeitos, Medição do Cinza e Mais Controle (só leitura) + histórico para a checagem de chave
+    desligar.push(DB.doc("config/saldos").onSnapshot(sn=>{ EXTRA.saldos=(sn.exists&&sn.data().contas)||{}; renderSeguro(); }, ()=>{}));
+    desligar.push(DB.doc("config/separados").onSnapshot(sn=>{ EXTRA.separados=new Set((sn.exists&&sn.data().chaves)||[]); }, ()=>{}));
+    desligar.push(fs.collection("cinza_obras").onSnapshot(qs=>{ const m={}; qs.forEach(d=>{ const r=d.data().resumo; if(r&&r.mcNome) m[norm(r.mcNome)]=r; }); EXTRA.cinza=m; EXTRA.cinzaOk=true; renderSeguro(); }, e=>console.warn("cinza_obras",e.code)));
+    desligar.push(fs.collection("cinza_mc").onSnapshot(qs=>{ const m={}; qs.forEach(d=>{ if(d.id.startsWith("_")) return; const x=d.data(); try{ m[norm(x.obra||"")]=JSON.parse(x.rows||"[]").map(r=>({valor:+r.valor||0, data:r.data||""})); }catch(e){} }); EXTRA.cinzaMc=m; renderSeguro(); }, e=>console.warn("cinza_mc",e.code)));
+    carregarHist();
     desligar.push(DB.doc("config/lote").onSnapshot(sn=>{ const d=sn.exists?sn.data():{}; st.arquivo=d.arquivo||""; st.importadoEm=d.importadoEm||""; st.importadoPor=d.por||""; renderSeguro(); }, ()=>{}));
   });
 }
@@ -797,6 +914,8 @@ document.addEventListener("click", e=>{
   if(t.id==="voltaDemo"){ try{localStorage.removeItem(CHAVE_LS);}catch(e){} location.reload(); }
   if(t.id==="mpOk"){ t.disabled=true; Promise.resolve(aplicarImport()).finally(()=>{ t.disabled=false; }); }
   if(t.id==="mpCancel") $("#mapa").classList.remove("on");
+  if(t.dataset && t.dataset.separar){ const it=st.itens.find(i=>i.id==t.dataset.separar); if(it && confirm(`Separar em ${it.composicao.length} pagamentos (um Pix por lançamento)?`)){ t.disabled=true; separar(it); } }
+  if(t.id==="histExp"){ exportarHist(); }
   if(t.id==="resync"){ horaSync=new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}); toast("Contas a pagar atualizadas"); render(); }
   if(t.dataset.conf){ const it=st.itens.find(i=>i.id==t.dataset.conf); gravar(it,{status:"conferido", conferidoPor:MEU_ID||"", conferidoEm:Date.now()}); toast("Incluído no lote"); }
   if(t.dataset.editar){ st.itens.find(i=>i.id==t.dataset.editar).editando=true; render(); }
@@ -812,6 +931,9 @@ document.addEventListener("change", e=>{
   if(t.dataset.imp && t.files && t.files[0]){ const f=t.files[0], tp=t.dataset.imp;
     lerArquivo(f).then(rows=>{ if(!rows.length){ toast("Arquivo vazio"); return; } abrirMapa(tp,f,rows); }).catch(err=>toast(err.message||"Não consegui ler o arquivo")); t.value=""; }
   if(t.dataset.confirma){ st.itens.find(i=>i.id==t.dataset.confirma).confirmada=t.checked; }
+  if(t.id==="histIni") HIST.ini=t.value; if(t.id==="histFim") HIST.fim=t.value;
+  if(t.dataset.chavenova){ const it=st.itens.find(i=>i.id==t.dataset.chavenova); gravar(it,{chaveNovaOk:t.checked}); if(t.checked) toast("Chave nova confirmada"); }
+  if(t.dataset.saldo!==undefined && t.dataset.saldo!==""){ const v=num(t.value); if(t.value.trim()==="") return; if(isNaN(v)){ toast("Saldo inválido"); return; } gravarSaldos({[t.dataset.saldo]:Math.round(v*100)/100}); toast("Saldo salvo"); }
   if(t.dataset.pago){ const it=st.itens.find(i=>i.id==t.dataset.pago); gravar(it,{pago:t.checked, pagoPor:t.checked?(MEU_ID||""):"", pagoEm:t.checked?Date.now():0}); if(t.checked) toast("Marcado como pago · a Emily vê na hora"); }
   if(t.dataset.chave||t.dataset.fav){ const it=st.itens.find(i=>i.id==(t.dataset.chave||t.dataset.fav)); gravar(it,{chaveManual:it.chaveManual||"", favManual:it.favManual||""}); }
   if(t.dataset.linha){ const it=st.itens.find(i=>i.id==t.dataset.linha); gravar(it,{linhaManual:it.linhaManual||""}); }
