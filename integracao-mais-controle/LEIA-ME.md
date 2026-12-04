@@ -1,6 +1,8 @@
-# Integração Mais Controle → Medição do Cinza (Rev07.2)
+# Integração Mais Controle → Medição do Cinza (Rev09)
 
 O script lê as tabelas **Lançamentos**, **Cadastro de Obras** e **Orçamentos** da *API para Relatórios* do Mais Controle e grava, por obra, os lançamentos da **etapa Mão de obra** no Firestore (`cinza_mc`). Isso inclui todas as categorias: empreita, materiais do empreiteiro (ALX, Zênite), boleto MEI e ferramentas. O app usa esses dados como **pago** e concilia com os pagamentos registrados nele, sem duplicar.
+
+Lançamentos com **"taxa adm" na descrição** vão para `cinza_adm`, em qualquer etapa e nunca na empreita. É a aba **Taxa ADM** do app, visível só para os e-mails em `ADM_VIEW`. As regras do Firestore não dão leitura de `cinza_adm` aos engenheiros, e não é preciso mudar as regras para isso.
 
 - Roda no Google Apps Script da conta **is.engenhariago@gmail.com**, que é a dona do Firebase. É grátis e não precisa de chave de serviço.
 - A senha da API fica só nas Propriedades do script. Não vai para o GitHub nem para o app.
@@ -52,3 +54,5 @@ O script lê as tabelas **Lançamentos**, **Cadastro de Obras** e **Orçamentos*
 | Multas vêm marcadas "não contar"; qualquer linha pode ser alternada no Histórico | app |
 | Pagamento do app com mesmo valor e data até 3 dias de um lançamento do ERP conta uma vez só | app (`pagamentos()`) |
 | Pagamento só do app, anterior à última atualização do ERP, aparece como "não está no Mais Controle" | app |
+| "taxa adm" na descrição (TAXA ADM, Taxa de adm, PARTE 1/2…) com obra → `cinza_adm`; sai da empreita | script (`ADM_RE`) |
+| Taxa ADM prevista = nº de casas da obra no app × R$ por casa (padrão R$ 17.000, ajustável por obra em `cinza_adm/_config`) | app (`admCalc()`) |

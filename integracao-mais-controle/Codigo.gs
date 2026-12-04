@@ -1,6 +1,6 @@
 /**
  * Mais Controle → Medição do Cinza (IS Engenharia)
- * Rev07.3 · 30/11/2026
+ * Rev09 · 04/12/2026 (taxa ADM por obra em cinza_adm)
  *
  * Lê da "API para Relatórios" do Mais Controle (CSV, login e senha):
  *   lancamentos       → pagamentos (id_obra, indice_item_orcamento, parcelas…)
@@ -8,6 +8,8 @@
  *   items-orcamentos  → nome de cada etapa do orçamento (id_obra + índice → "Mão de obra")
  * Guarda os CSVs no Drive (pasta "Mais Controle API") e grava no Firestore (cinza_mc) os
  * lançamentos da etapa "Mão de obra" de cada obra, um documento por obra.
+ * Lançamentos com "taxa adm" na descrição vão para cinza_adm (coleção que os engenheiros não leem)
+ * e nunca entram na empreita.
  *
  * Funções para rodar à mão (menu Executar):
  *   testar()            consulta a API agora (as 3 tabelas), salva e processa
@@ -15,7 +17,7 @@
  *   reprocessar()       reprocessa os CSVs salvos no Drive, SEM consultar a API
  *   diagnostico()       mostra no log as colunas e o resultado da leitura (sem valores)
  *   amostra()           mostra no log 6 lançamentos "EMPREITA ALAN" com todas as colunas (para conferir datas)
- *   conferir()          lista o que foi gravado para uma obra (padrão ARTHUR 1) com o total, para comparar com o ERP
+ *   conferir()          lista o que foi gravado para uma obra (padrão ARTHUR 1): empreita e taxa ADM, com totais
  *   instalar()          cria o gatilho de hora em hora (só consulta a API quando a cota renovou)
  *
  * Propriedades do script: MC_USUARIO, MC_SENHA, PLANO (semanal | diario | hora).
@@ -27,6 +29,8 @@ const API = 'https://api-clientes.maiscontroleerp.com.br/data-exports/';
 const T_LANC = 'lancamentos', T_OBRAS = 'obras', T_ITENS = 'items-orcamentos';
 const PASTA_DRIVE = 'Mais Controle API';
 const ETAPA_RE = /mao de obra/;   // nome da etapa do orçamento que entra na empreita
+const COLECAO_ADM = 'cinza_adm';
+const ADM_RE = /(^|[^a-z])taxa (de )?adm/;   // descrição normalizada: TAXA ADM, Taxa de adm, TAXA ADM PARTE 2…
 
 /* ======================= ROTINAS ======================= */
 
@@ -78,6 +82,11 @@ function conferir() {
     const rows = JSON.parse(d.fields.rows.stringValue), tot = rows.reduce((a, x) => a + x.valor, 0);
     Logger.log('%s (id %s) · %s lançamentos · total R$ %s · etapas %s', d.fields.obra.stringValue, d.fields.obraId.stringValue, rows.length, tot.toFixed(2), d.fields.etapas.stringValue);
     rows.forEach(x => Logger.log('%s · %s · %s · %s · %s · ix %s%s', x.data, x.valor.toFixed(2), x.desc, x.pagoA, x.cat, x.ix, x.parc && x.parc !== '1' ? ' · parcela ' + x.parc : ''));
+    const ra = UrlFetchApp.fetch(FS_ + '/' + COLECAO_ADM + '/' + d.name.split('/').pop(), { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } });
+    if (ra.getResponseCode() !== 200) { Logger.log('Taxa ADM: nenhum pagamento gravado para esta obra.'); return; }
+    const adm = JSON.parse(JSON.parse(ra.getContentText()).fields.rows.stringValue);
+    Logger.log('Taxa ADM · %s pagamentos · total R$ %s', adm.length, adm.reduce((a, x) => a + x.valor, 0).toFixed(2));
+    adm.forEach(x => Logger.log('ADM %s · %s · %s · %s', x.data, x.valor.toFixed(2), x.pagoA, x.desc));
   });
 }
 
@@ -246,37 +255,47 @@ function processar_(dataRef, lidoEm) {
   const cel = (r, k) => (M[k] >= 0 ? String(r[M[k]] == null ? '' : r[M[k]]).trim() : '');
   const porObra = {};
   let lidas = 0, aceitas = 0, futuras = 0;
+  const admPorObra = {};
+  let admLinhas = 0;
   L.linhas.forEach(r => {
     lidas++;
     const ob = cel(r, 'obraId'); if (!ob) return;
     const ix = cel(r, 'ix'), top = topo_(ix);
     const g = porObra[ob] = porObra[ob] || { rows: [], cc: {}, etapas: {}, filtrada: !!obraComOrc[ob] };
-    if (g.filtrada) {
-      const n1 = nomeIx[ob + '|' + top] || '', n2 = nomeIx[ob + '|' + ix] || '';
-      if (!ETAPA_RE.test(n1) && !ETAPA_RE.test(n2)) return;
-    }
+    const cc = cel(r, 'cc'); if (cc) g.cc[cc] = (g.cc[cc] || 0) + 1;
     const data = dataIso_(cel(r, 'venc')) || dataIso_(cel(r, 'comp')) || dataIso_(cel(r, 'dlanc'));
     const vp = Math.abs(numero_(cel(r, 'vparc'))), vt = Math.abs(numero_(cel(r, 'total')));
     const valor = Math.round((vp > 0 ? vp : vt) * 100) / 100;
     if (!data || !valor) return;
-    if (data > hoje) { futuras++; return; }    // parcela ainda não vencida: não conta como pago
     const parc = cel(r, 'parc');
     const id = (cel(r, 'id') || [data, valor, cel(r, 'desc')].join('|')) + (parc ? '-' + parc : '');
-    g.rows.push({ id, data, valor, pagoA: cel(r, 'pagoA'), desc: cel(r, 'desc'), cat: cel(r, 'cat'), ix, parc });
-    const cc = cel(r, 'cc'); if (cc) g.cc[cc] = (g.cc[cc] || 0) + 1;
+    const row = { id, data, valor, pagoA: cel(r, 'pagoA'), desc: cel(r, 'desc'), cat: cel(r, 'cat'), ix, parc };
+    // taxa de administração: vai para cinza_adm (qualquer etapa) e nunca entra na empreita
+    if (ADM_RE.test(norm_(row.desc))) {
+      if (data > hoje) return;
+      (admPorObra[ob] = admPorObra[ob] || []).push(row); admLinhas++; return;
+    }
+    if (g.filtrada) {
+      const n1 = nomeIx[ob + '|' + top] || '', n2 = nomeIx[ob + '|' + ix] || '';
+      if (!ETAPA_RE.test(n1) && !ETAPA_RE.test(n2)) return;
+    }
+    if (data > hoje) { futuras++; return; }    // parcela ainda não vencida: não conta como pago
+    g.rows.push(row);
     const e = g.etapas[top] = g.etapas[top] || { nome: nomeIx[ob + '|' + top] || '', n: 0, soma: 0 }; e.n++; e.soma = Math.round((e.soma + valor) * 100) / 100;
     aceitas++;
   });
+  const nomeDe = ob => { const g = porObra[ob] || { cc: {} }; const ccTop = Object.keys(g.cc).sort((a, b) => g.cc[b] - g.cc[a])[0] || ''; return nomeObra[ob] || ccTop || ('Obra ' + ob); };
+  const docIdDe = ob => 'obra-' + String(ob).replace(/[^A-Za-z0-9_-]/g, '');
 
   const writes = [], ids = {};
   Object.keys(porObra).forEach(ob => {
     const g = porObra[ob]; if (!g.rows.length) return;
     const ccTop = Object.keys(g.cc).sort((a, b) => g.cc[b] - g.cc[a])[0] || '';
-    const nome = nomeObra[ob] || ccTop || ('Obra ' + ob);
+    const nome = nomeDe(ob);
     let rows = g.rows.sort((a, b) => a.data < b.data ? -1 : 1), json = JSON.stringify(rows);
     while (json.length > 900000 && rows.length > 1) { rows = rows.slice(Math.ceil(rows.length * 0.1)); json = JSON.stringify(rows); }
     if (rows.length < g.rows.length) avisos.push(nome + ': histórico cortado por tamanho.');
-    const docId = 'obra-' + String(ob).replace(/[^A-Za-z0-9_-]/g, '');
+    const docId = docIdDe(ob);
     ids[docId] = 1;
     writes.push(docWrite_(docId, {
       obra: { stringValue: nome }, obraId: { stringValue: ob }, cc: { stringValue: ccTop },
@@ -284,13 +303,23 @@ function processar_(dataRef, lidoEm) {
       syncedAt: { integerValue: String(lidoEm) }, dataRef: { stringValue: dataRef }
     }));
   });
-  // remove documentos antigos (ex.: "sem-obra" da Rev07.1)
-  listarDocs_().forEach(n => { const id = n.split('/').pop(); if (id !== '_meta' && !ids[id]) writes.push({ delete: n }); });
+  // taxa ADM por obra (mesmo id de documento do cinza_mc)
+  const idsAdm = {};
+  Object.keys(admPorObra).forEach(ob => {
+    const rows = admPorObra[ob].sort((a, b) => a.data < b.data ? -1 : 1), docId = docIdDe(ob);
+    idsAdm[docId] = 1;
+    writes.push(docWrite_(docId, { obra: { stringValue: nomeDe(ob) }, obraId: { stringValue: ob }, rows: { stringValue: JSON.stringify(rows) },
+      syncedAt: { integerValue: String(lidoEm) }, dataRef: { stringValue: dataRef } }, COLECAO_ADM));
+  });
+  // remove documentos antigos (ex.: "sem-obra" da Rev07.1); documentos que começam com "_" (meta, config) ficam
+  listarDocs_(COLECAO).forEach(n => { const id = n.split('/').pop(); if (id[0] !== '_' && !ids[id]) writes.push({ delete: n }); });
+  listarDocs_(COLECAO_ADM).forEach(n => { const id = n.split('/').pop(); if (id[0] !== '_' && !idsAdm[id]) writes.push({ delete: n }); });
   for (let i = 0; i < writes.length; i += 400) commit_(writes.slice(i, i + 400));
 
   const nFiltr = Object.keys(porObra).filter(o => porObra[o].filtrada && porObra[o].rows.length).length;
-  gravarMeta_({ colunas: L.cab, mapa: M, linhasLidas: lidas, linhasGravadas: aceitas, parcelasFuturas: futuras, obras: Object.keys(ids).length, obrasComEtapaFiltrada: nFiltr, avisos, dataRef, em: lidoEm });
+  gravarMeta_({ colunas: L.cab, mapa: M, linhasLidas: lidas, linhasGravadas: aceitas, parcelasFuturas: futuras, taxaAdmLinhas: admLinhas, taxaAdmObras: Object.keys(idsAdm).length, obras: Object.keys(ids).length, obrasComEtapaFiltrada: nFiltr, avisos, dataRef, em: lidoEm });
   Logger.log('OK: %s linhas lidas · %s gravadas (%s parcelas futuras fora) · %s obras (%s com etapa Mão de obra filtrada pelo orçamento). Dados do ERP até %s.', lidas, aceitas, futuras, Object.keys(ids).length, nFiltr, dataRef);
+  Logger.log('Taxa ADM: %s pagamentos em %s obras (coleção %s).', admLinhas, Object.keys(idsAdm).length, COLECAO_ADM);
   avisos.forEach(a => Logger.log('AVISO: ' + a));
 }
 
@@ -298,7 +327,7 @@ function processar_(dataRef, lidoEm) {
 // Usa o login Google de quem instalou o script (dono do projeto Firebase). Não precisa de chave.
 
 const FS_ = 'https://firestore.googleapis.com/v1/projects/' + PROJETO_FIREBASE + '/databases/(default)/documents';
-function docWrite_(id, fields) { return { update: { name: 'projects/' + PROJETO_FIREBASE + '/databases/(default)/documents/' + COLECAO + '/' + id, fields } }; }
+function docWrite_(id, fields, col) { return { update: { name: 'projects/' + PROJETO_FIREBASE + '/databases/(default)/documents/' + (col || COLECAO) + '/' + id, fields } }; }
 
 function commit_(writes) {
   if (!writes.length) return;
@@ -306,10 +335,10 @@ function commit_(writes) {
   if (r.getResponseCode() !== 200) throw new Error('Firestore ' + r.getResponseCode() + ': ' + r.getContentText().slice(0, 400));
 }
 
-function listarDocs_() {
+function listarDocs_(col) {
   const out = []; let tok = '';
   do {
-    const r = UrlFetchApp.fetch(FS_ + '/' + COLECAO + '?pageSize=300&mask.fieldPaths=obra' + (tok ? '&pageToken=' + encodeURIComponent(tok) : ''), { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } });
+    const r = UrlFetchApp.fetch(FS_ + '/' + (col || COLECAO) + '?pageSize=300&mask.fieldPaths=obra' + (tok ? '&pageToken=' + encodeURIComponent(tok) : ''), { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } });
     if (r.getResponseCode() !== 200) return out;
     const j = JSON.parse(r.getContentText() || '{}'); (j.documents || []).forEach(d => out.push(d.name)); tok = j.nextPageToken || '';
   } while (tok);

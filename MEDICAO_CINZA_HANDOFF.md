@@ -1,6 +1,6 @@
 # Medição do Cinza – IS Engenharia · Handoff para Claude Code
 
-> Versão atual: **Rev08 (30/11/2026)** · arquivo `medicao-cinza.html`
+> Versão atual: **Rev09 (04/12/2026)** · arquivo `medicao-cinza.html`
 > Repositório: `isengenhariago/lote-pagamentos` (GitHub Pages, branch `main`, raiz)
 > URL: https://isengenhariago.github.io/lote-pagamentos/medicao-cinza.html
 > Responsável: Iago Felipe Tomaz Serbeto (RT) · Eng. Civil · CREA 1017361932D-GO
@@ -39,6 +39,7 @@ Usuários: Iago e Emily (admin geral), Igor Gomes Rosa e Fernando Nogueira (enge
   - `cinza_obras/{obraId}`: um documento por obra.
   - `cinza_config/params`: parâmetros globais.
   - `cinza_mc/{slug-da-obra}`: lançamentos da etapa Mão de obra vindos do Mais Controle (gravados pelo Apps Script, ver `integracao-mais-controle/`). `cinza_mc/_meta` guarda colunas lidas, avisos e erros da última sincronização.
+  - `cinza_adm/{obra-<id_obra>}`: pagamentos com "taxa adm" na descrição (Rev09). `cinza_adm/_config` = `{admCasa:17000, porObra:{<id da obra no app>: valor}}`. Sem regra para engenheiros, então só Iago e Emily leem. A aba aparece só para `ADM_VIEW`.
 - No cliente: `ALLOWED_EMAILS` (quem entra) e `ADMIN_EMAILS` (quem vê Parâmetros e os botões de excluir). Hoje as duas listas têm os 4 e-mails. **Essas listas não são segurança.** Quem garante o acesso são as regras do Firestore.
 
 ### Regras do Firestore (versão publicada)
@@ -208,6 +209,7 @@ O alerta **nunca trava** o fluxo: ele só avisa para conferir.
 - **Rev06 (30/11/2026):** a medição da semana recalcula enquanto você digita; trocar a função não apaga mais as diárias. O `onSnapshot` atualiza o objeto da obra em vez de substituí-lo, o que acaba com as closures que gravavam dados velhos.
 - **Rev07 (30/11/2026):** integração com o Mais Controle (API para Relatórios → Apps Script → `cinza_mc`), conciliação no Histórico, vínculo da obra em Dados. A importação por Excel passa a pré-marcar todas as linhas, porque o export já vem filtrado pela etapa Mão de obra; só as multas ficam desmarcadas.
 - **Rev08 (30/11/2026):** ligação automática da obra ao Mais Controle quando o nome curto aparece, como palavra inteira, em uma única obra do ERP. Grava `mcObra` e `mcAuto` com `update()`. A escolha manual grava `mcManual` e nunca é sobrescrita.
+- **Rev09 (04/12/2026):** aba **Taxa ADM** (só `ADM_VIEW`): previsto (casas × R$ 17.000), pago, saldo, por recebedor e lista de pagamentos; resumo na lista de obras. O script separa "taxa adm" da empreita e grava em `cinza_adm`.
 
 ## 9. Bugs a corrigir (preencher)
 
