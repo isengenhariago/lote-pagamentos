@@ -1,6 +1,6 @@
 /**
  * Mais Controle → Medição do Cinza (IS Engenharia)
- * Rev09 · 04/12/2026 (taxa ADM por obra em cinza_adm)
+ * Rev09.1 · 04/12/2026 (taxa ADM por obra em cinza_adm; resumoAdm)
  *
  * Lê da "API para Relatórios" do Mais Controle (CSV, login e senha):
  *   lancamentos       → pagamentos (id_obra, indice_item_orcamento, parcelas…)
@@ -18,6 +18,7 @@
  *   diagnostico()       mostra no log as colunas e o resultado da leitura (sem valores)
  *   amostra()           mostra no log 6 lançamentos "EMPREITA ALAN" com todas as colunas (para conferir datas)
  *   conferir()          lista o que foi gravado para uma obra (padrão ARTHUR 1): empreita e taxa ADM, com totais
+ *   resumoAdm()         uma linha por obra com a taxa ADM gravada: nº, total, 1ª e última data, descrições
  *   instalar()          cria o gatilho de hora em hora (só consulta a API quando a cota renovou)
  *
  * Propriedades do script: MC_USUARIO, MC_SENHA, PLANO (semanal | diario | hora).
@@ -88,6 +89,20 @@ function conferir() {
     Logger.log('Taxa ADM · %s pagamentos · total R$ %s', adm.length, adm.reduce((a, x) => a + x.valor, 0).toFixed(2));
     adm.forEach(x => Logger.log('ADM %s · %s · %s · %s', x.data, x.valor.toFixed(2), x.pagoA, x.desc));
   });
+}
+
+function resumoAdm() {
+  const r = UrlFetchApp.fetch(FS_ + '/' + COLECAO_ADM + '?pageSize=300', { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } });
+  const docs = (JSON.parse(r.getContentText() || '{}').documents || []).filter(d => d.fields && d.fields.rows);
+  let n = 0, tot = 0;
+  docs.map(d => { const rows = JSON.parse(d.fields.rows.stringValue); return { obra: d.fields.obra.stringValue, rows, t: rows.reduce((a, x) => a + x.valor, 0) }; })
+    .sort((a, b) => b.t - a.t)
+    .forEach(o => {
+      const descs = {}; o.rows.forEach(x => { const k = String(x.desc || '').trim().toUpperCase(); descs[k] = (descs[k] || 0) + 1; });
+      n += o.rows.length; tot += o.t;
+      Logger.log('%s · %s pgtos · R$ %s · %s a %s · %s', o.obra, o.rows.length, o.t.toFixed(2), o.rows[0].data, o.rows[o.rows.length - 1].data, JSON.stringify(descs));
+    });
+  Logger.log('TOTAL · %s pagamentos · %s obras · R$ %s', n, docs.length, tot.toFixed(2));
 }
 
 function amostra() {
