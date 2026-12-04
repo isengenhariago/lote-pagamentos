@@ -210,6 +210,7 @@ O alerta **nunca trava** o fluxo: ele só avisa para conferir.
 - **Rev07 (30/11/2026):** integração com o Mais Controle (API para Relatórios → Apps Script → `cinza_mc`), conciliação no Histórico, vínculo da obra em Dados. A importação por Excel passa a pré-marcar todas as linhas, porque o export já vem filtrado pela etapa Mão de obra; só as multas ficam desmarcadas.
 - **Rev08 (30/11/2026):** ligação automática da obra ao Mais Controle quando o nome curto aparece, como palavra inteira, em uma única obra do ERP. Grava `mcObra` e `mcAuto` com `update()`. A escolha manual grava `mcManual` e nunca é sobrescrita.
 - **Rev09 (04/12/2026):** aba **Taxa ADM** (só `ADM_VIEW`): previsto (casas × R$ 17.000), pago, saldo, por recebedor e lista de pagamentos; resumo na lista de obras. O script separa "taxa adm" da empreita e grava em `cinza_adm`.
+- **Rev10 (04/12/2026):** a medição grava `cinza_obras/{id}.resumo` = {mcNome, nome, exec, pago, semana, contrato, tolV, dataRef, em} (só quando muda). O **Lote de pagamentos** (`index.html`) lê esse resumo e o `cinza_mc` para avisar pagamento de Mão de obra acima do executado. No lote também entraram: alerta de chave Pix nova por fornecedor (exige confirmação), botão Separar (`config/separados`), saldo por conta pagadora (`config/saldos`, digitado ou importado) e exportação do histórico em Excel. A partir daqui o lote (`index.html`) também é mantido por este fluxo; não renomear campos de `pagamentos`/`historico`.
 
 ## 9. Bugs a corrigir (preencher)
 

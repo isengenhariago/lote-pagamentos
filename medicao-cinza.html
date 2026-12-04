@@ -8,7 +8,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
 <!--
-  MEDIÇÃO DO CINZA – IS ENGENHARIA · Rev09 (04/12/2026)
+  MEDIÇÃO DO CINZA – IS ENGENHARIA · Rev10 (04/12/2026)
+  Rev10: publica cinza_obras/{id}.resumo (executado, pago, semana, tolerância) para o Lote de pagamentos conferir empreiteiro.
   Hospedagem: GitHub Pages (isengenhariago/lote-pagamentos). Dados: Firebase is-lote-pagamentos.
   Coleções: cinza_obras/{obraId} · cinza_config/params
   Para incluir alguém: e-mail em ALLOWED_EMAILS (e ADMIN_EMAILS) abaixo E nas regras do Firestore.
@@ -536,7 +537,27 @@ function render(){
   else if(route.v==='params') app.innerHTML=paramsView();
   else { route={v:'list'}; app.innerHTML=listView(); }
   bind();
+  publicarResumos();
   if(keep){ const el=document.querySelector(keep); if(el){ el.focus({preventScroll:true}); if(el.tagName==='INPUT'){ const L=el.value.length; try{el.setSelectionRange(L,L);}catch(e){} } } }
+}
+/* Rev10 · resumo por obra para o Lote de pagamentos (index.html): o lote compara o pagamento
+   de Mão de obra com o executado/pago daqui. Grava só quando muda, em cinza_obras/{id}.resumo. */
+let RES_T=null;
+function publicarResumos(){
+  if(DEMO||!user||!db) return;
+  clearTimeout(RES_T);
+  RES_T=setTimeout(()=>{
+    Object.entries(OBRAS).forEach(([id,o])=>{
+      const d=mcDoc(o); if(!d) return;
+      let c; try{ c=calc(o); }catch(e){ return; }
+      const r2=v=>Math.round((+v||0)*100)/100;
+      const r={mcNome:d.obra||'', nome:tituloObra(o), exec:r2(c.exec), pago:r2(c.pago), semana:r2(c.semana), contrato:r2(c.contrato), tolV:r2(c.tolV), dataRef:d.dataRef||''};
+      const a=o.resumo||{};
+      if(Object.keys(r).every(k=>a[k]===r[k])) return;
+      r.em=Date.now(); o.resumo=r;
+      db.collection('cinza_obras').doc(id).update({resumo:r}).catch(e=>console.warn('resumo',e.code));
+    });
+  },1500);
 }
 function loginView(){
   return `<div class="login"><h2>Medição do Cinza</h2><p>Entre com a conta Google cadastrada na IS.</p><button class="btn blue" id="loginBtn">Entrar com Google</button></div>`;
