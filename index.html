@@ -243,6 +243,7 @@ function duplicado(it){ const k=chave(it); if(!k || !(it.tipo==="Boleto" || /^00
 function alertaHist(it, paraIago){ const j=it.jaPago; if(!j) return "";
   if(!j.exato && paraIago) return "";
   const d=j.em?new Date(j.em):null, quando=d?d.toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit"})+" às "+d.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}):"";
+  if(j.agrupado) return `<div class="aviso" style="margin-top:8px">⚠ Já pago dentro de um Pix agrupado ${quando?"em "+quando:""}${j.por?" por "+esc(nome(j.por)):""} (total ${brl(j.valor)} · ${esc(j.obra)}). Não pague de novo: só dê baixa no Mais Controle com o mesmo comprovante.</div>`;
   if(j.exato) return `<div class="aviso" style="margin-top:8px">⚠ Este mesmo lançamento já foi pago ${quando?"em "+quando:""}${j.por?" por "+esc(nome(j.por)):""} · ${brl(j.valor)}. Verifique se a baixa foi dada no Mais Controle.</div>`;
   return `<div class="meta" style="margin-top:8px;color:var(--ouro);font-weight:600">Double check: pagamento parecido (mesmo fornecedor, valor e obra) pago ${quando?"em "+quando:""}${j.desc?" · "+esc(j.desc):""}. Se for uma nova medição, é só conferir normalmente.</div>`; }
 function alertaCC(it){ const k=chave(it); const d=duplicado(it);
@@ -633,7 +634,8 @@ async function aplicarImport(){
   // junta partes do mesmo pagamento (lançamento dividido por etapa no Mais Controle)
   // 1º pelo Índice (12.1, 12.2...); 2º pelo mesmo favorecido + mesma chave/boleto + mesma conta + mesmo vencimento + mesma descrição
   // regra rígida: só junta com conta pagadora do MC preenchida e igual, mesmo fornecedor/CPF-CNPJ,
-  // mesma chave Pix (ou linha do boleto), mesmo tipo e mesmo vencimento. Sem conta/chave → nunca junta.
+  // mesma chave Pix (ou linha do boleto), mesmo tipo, mesmo vencimento e MESMA OBRA. Sem conta/chave → nunca junta.
+  // Obras diferentes nunca se juntam (pedido da Emilly, 04/12/2026): cada obra é um Pix separado.
   const pagDe = it => it.tipo==="Boleto" ? soDigitos(it.linha) : soDigitosOuTexto(it.pixLanc || it.chaveCad || "");
   const parte = it => it.partes || [{etapa:it.etapa, valor:it.valor, obra:it.obra, idx:it.idx||"", desc:it.desc}];
   const juntar=(lista, chaveDe)=>{ const out=[], por={};
@@ -643,10 +645,10 @@ async function aplicarImport(){
       else { g0.valor=Math.round((g0.valor+it.valor)*100)/100; g0.partes.push(...parte(it));
         if(!g0.linha && it.linha) g0.linha=it.linha; if(!g0.pixLanc && it.pixLanc) g0.pixLanc=it.pixLanc; if(!g0.oc && it.oc) g0.oc=it.oc; } }
     return out; };
-  const base = it => { const pag=pagDe(it); return (it.contaMC && pag) ? [norm(it.forn), soDigitos(it.cpf), norm(it.contaMC), it.vencISO, it.tipo, pag].join("|") : ""; };
+  const base = it => { const pag=pagDe(it); return (it.contaMC && pag) ? [norm(it.obra), norm(it.forn), soDigitos(it.cpf), norm(it.contaMC), it.vencISO, it.tipo, pag].join("|") : ""; };
   // 1º: partes do mesmo lançamento (Índice 12.1, 12.2...)
   let grupos = juntar(itens, it=>{ const m=/^(\d+)[.,]\d+$/.exec(it.idx||""); const b=base(it); return m && b ? "i"+m[1]+"|"+b : ""; });
-  // 2º: lançamentos diferentes (inclusive de obras diferentes) pagáveis num Pix só: mesma base + mesma descrição
+  // 2º: lançamentos diferentes da MESMA obra pagáveis num Pix só: mesma base + mesma descrição
   grupos = juntar(grupos, it=>{ const b=base(it); return b ? b+"|"+norm(it.desc) : ""; });
   let unificados=0;
   for(const g1 of grupos){ if(g1.partes && g1.partes.length>1){ unificados++;
@@ -689,12 +691,20 @@ async function sincronizarImport(itens, arquivo, hora, pulados, unif){
   const remover=Object.keys(atuais).filter(id=>!novos.has(id));
   let feitos=0; const total=itens.length+remover.length;
   toast("Enviando lote…");
+  // pagamentos agrupados já pagos (antes da regra "uma obra por Pix"): evita pagar de novo as partes
+  let histRec=[]; if(DB.recentes){ try{ histRec=await DB.recentes(300); }catch(e){} }
+  const lim45=Date.now()-45*864e5;
+  const partesDe=it=> (it.composicao&&it.composicao.length) ? it.composicao : [{idx:"", obra:it.obra, valor:+it.valor}];
+  const pagoEmAgrupado=it=>{ const ps=partesDe(it);
+    return histRec.find(h=>(h.pagoEm||0)>=lim45 && norm(h.forn)===norm(it.forn) && Array.isArray(h.composicao) && h.composicao.length>ps.length
+      && ps.every(p=>h.composicao.some(q=>norm(q.obra)===norm(p.obra) && Math.abs((+q.valor)-(+p.valor))<0.005 && (!p.idx||q.idx===p.idx)))) || null; };
   try{
     for(const it of itens){
       const ref=DB.doc("pagamentos/"+it.id);
       if(atuais[it.id]){ const dados={}; DATA_KEYS.forEach(k=>{ dados[k]=it[k]??""; }); await ref.update(limpo(dados)); }
       else { const {editando, ...resto}=it;
         if(DB.jaPago){ try{ const jp=await DB.jaPago(it); if(jp) resto.jaPago={em:jp.pagoEm||0, por:jp.pagoPor||"", valor:+jp.valor||0, desc:jp.desc||"", obra:jp.obra||"", exato:!!jp.exato}; }catch(e){} }
+        if(!resto.jaPago){ const ag=pagoEmAgrupado(it); if(ag) resto.jaPago={em:ag.pagoEm||0, por:ag.pagoPor||"", valor:+ag.valor||0, desc:ag.desc||"", obra:ag.obra||"", exato:true, agrupado:true}; }
         await ref.set(limpo(resto)); }
       feitos++;
     }
