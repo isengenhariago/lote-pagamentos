@@ -8,7 +8,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
 <!--
-  MEDIÇÃO DO CINZA – IS ENGENHARIA · Rev10 (04/12/2026)
+  MEDIÇÃO DO CINZA – IS ENGENHARIA · Rev10.1 (07/12/2026)
+  Rev10.1: obras próprias da IS (SPE 1, IS 6, IS 7, IS 8…) não pagam taxa ADM: previsto aparece, mas conta como pago.
   Rev10: publica cinza_obras/{id}.resumo (executado, pago, semana, tolerância) para o Lote de pagamentos conferir empreiteiro.
   Hospedagem: GitHub Pages (isengenhariago/lote-pagamentos). Dados: Firebase is-lote-pagamentos.
   Coleções: cinza_obras/{obraId} · cinza_config/params
@@ -403,23 +404,30 @@ function autoLink(){
   if(lig.length){ toast(`${lig.length} obra(s) ligada(s) ao Mais Controle: ${lig.join(', ')}`); setTimeout(render,0); }
 }
 /* ---------- taxa de administração (só ADM_VIEW) ---------- */
+// Obra própria da IS (SPE 1, IS 6, IS 7, IS 8…): Iago não paga taxa ADM para si mesmo.
+// Padrão pelo nome (app ou Mais Controle); dá para marcar/desmarcar na aba Taxa ADM (cinza_adm/_config.propria).
+const ADM_PROPRIA_RE=/^\s*(spe\s*0*1|is\s*0*\d+)\b/i;
+function admPropriaPadrao(o){ const mc=(o&&o.mcObra&&(ADM[o.mcObra]?.obra||MC['obra-'+o.mcObra]?.obra||MC[o.mcObra]?.obra))||'';
+  return [o?.nomeCurto, tituloObra(o||{}), mc].some(n=>ADM_PROPRIA_RE.test(String(n||''))); }
+function admPropria(id,o){ const m=ADMCFG.propria||{}; return (id in m) ? !!m[id] : admPropriaPadrao(o); }
 function admCalc(id,o){
   const d=(o&&o.mcObra&&ADM[o.mcObra])||null, n=(o.casas||[]).length;
   const porCasa=num(ADMCFG.porObra?.[id])||num(ADMCFG.admCasa)||17000, prev=porCasa*n;
   const rows=d?(d.rows||[]).slice().sort((a,b)=>(a.data||'').localeCompare(b.data||'')):[];
-  const pago=rows.reduce((a,r)=>a+num(r.valor),0);
+  const pagoReal=rows.reduce((a,r)=>a+num(r.valor),0);
   const rec={}; rows.forEach(r=>{const k=(r.pagoA||'—').trim(); rec[k]=(rec[k]||0)+num(r.valor);});
-  return {d,n,porCasa,prev,pago,saldo:prev-pago,p:prev?pago/prev:0,rows,rec};
+  const propria=admPropria(id,o), pago=propria?Math.max(prev,pagoReal):pagoReal;
+  return {d,n,porCasa,prev,pago,pagoReal,propria,saldo:prev-pago,p:prev?pago/prev:0,rows,rec};
 }
 function admTab(id,o){
-  const a=admCalc(id,o), over=a.pago>a.prev+0.005;
+  const a=admCalc(id,o), over=!a.propria && a.pago>a.prev+0.005;
   if(!o.mcObra) return `<div class="card"><p class="hint">Ligue a obra ao Mais Controle em <b>Dados da obra</b> para ver a taxa ADM.</p></div>`;
   const recs=Object.entries(a.rec).sort((x,y)=>y[1]-x[1]).map(([k,v])=>`<tr><td>${esc(k)}</td><td class="r num">${brl(v,2)}</td><td class="r num">${a.pago?pct(v/a.pago):'–'}</td></tr>`).join('');
   let acc=0; const pags=a.rows.map(r=>{acc+=num(r.valor); return `<tr><td>${fmtDate(r.data)}</td><td class="r num">${brl(num(r.valor),2)}</td><td class="r num">${brl(acc,2)}</td><td>${esc(r.pagoA||'')}</td><td>${esc(r.desc||'')}</td></tr>`;}).join('');
-  return `<div class="card"><h3>Taxa de administração <span class="tag">só você vê</span></h3>
+  return `<div class="card"><h3>Taxa de administração <span class="tag">só você vê</span>${a.propria?' <span class="tag">obra própria IS · considerada paga</span>':''}</h3>
     <div class="figs" style="margin:6px 0 12px">
       <div class="fig"><div class="l">Previsto</div><div class="v num">${brl(a.prev)}</div><div class="s">${a.n} casa(s) × ${brl(a.porCasa)}</div></div>
-      <div class="fig"><div class="l">Pago</div><div class="v num ${over?'bad':''}">${brl(a.pago)}</div><div class="s">${pct(a.p)} do previsto · ${a.rows.length} pagamento(s)</div></div>
+      <div class="fig"><div class="l">Pago</div><div class="v num ${over?'bad':''}">${brl(a.pago)}</div><div class="s">${a.propria?`obra própria: sem cobrança${a.pagoReal?' · '+brl(a.pagoReal)+' lançado no ERP':''}`:`${pct(a.p)} do previsto · ${a.rows.length} pagamento(s)`}</div></div>
       <div class="fig"><div class="l">${over?'Pago acima do previsto':'Saldo a pagar'}</div><div class="v num ${over?'bad':''}">${brl(Math.abs(a.saldo))}</div><div class="s">previsto − pago</div></div>
       <div class="fig"><div class="l">Último pagamento</div><div class="v num">${a.rows.length?fmtDate(a.rows[a.rows.length-1].data):'–'}</div><div class="s">${a.d&&a.d.dataRef?'dados do ERP até '+fmtDate(a.d.dataRef):'sem dados do ERP'}</div></div>
     </div>
@@ -428,6 +436,7 @@ function admTab(id,o){
       <label class="f">R$ por casa nesta obra<input id="admCasaObra" inputmode="decimal" value="${num(ADMCFG.porObra?.[id])?num(ADMCFG.porObra[id]).toLocaleString('pt-BR'):''}" placeholder="${num(ADMCFG.admCasa).toLocaleString('pt-BR')} (padrão)"></label>
       <label class="f">R$ por casa padrão (todas as obras)<input id="admCasaPad" inputmode="decimal" value="${num(ADMCFG.admCasa).toLocaleString('pt-BR')}"></label>
     </div>
+    <label class="f" style="flex-direction:row;align-items:center;gap:8px;margin-top:8px"><input type="checkbox" id="admPropria" ${a.propria?'checked':''} style="width:auto"> Obra própria da IS (SPE 1, IS 6, IS 7, IS 8…): não paga taxa ADM, conta como paga${(ADMCFG.propria||{})[id]===undefined?' <span class="hint">(marcado automático pelo nome)</span>':''}</label>
     <p class="hint" style="margin-top:6px">Pagamentos do Mais Controle com "taxa adm" na descrição, desta obra. Atualiza junto com a integração semanal.</p></div>
   <div class="card"><h3>Favorecido (destino do pagamento)</h3><p class="hint" style="margin-bottom:8px">Quem recebeu o Pix que saiu desta obra como taxa ADM. Pode ser empreiteiro de outra obra, fornecedor ou equipe: mostra para onde foi o dinheiro, não quem é dono da taxa.</p><div class="wrap"><table class="t"><thead><tr><th>Favorecido</th><th class="r">Pago</th><th class="r">%</th></tr></thead><tbody>${recs||'<tr><td colspan="3" class="hint">Nenhum pagamento.</td></tr>'}</tbody></table></div></div>
   <div class="card"><h3>Pagamentos de taxa ADM</h3><div class="wrap"><table class="t"><thead><tr><th>Data</th><th class="r">Pago</th><th class="r">Acumulado</th><th>Favorecido</th><th>Descrição</th></tr></thead><tbody>${pags||'<tr><td colspan="5" class="hint">Nenhum pagamento.</td></tr>'}</tbody></table></div></div>`;
@@ -566,14 +575,14 @@ function listView(){
   const ids=Object.keys(OBRAS).sort((a,b)=>tituloObra(OBRAS[a]).localeCompare(tituloObra(OBRAS[b])));
   const rows=ids.map(id=>{const o=OBRAS[id], c=calc(o), pz=prazoTxt(c.prazo);
     return `<button class="obra-row ${c.st}" data-open="${id}">
-      <div><div class="nm">${esc(tituloObra(o))}</div><div class="sub">${esc(o.empreiteiro||'Empreiteiro não informado')} · ${o.casas?.length||0} casa(s) · ${brl(rm2Of(o))}/m² · contrato ${brl(c.contrato)} · prazo: ${esc(pz.v)}${canAdm()&&o.mcObra?(a=>` · ADM ${brl(a.pago)} de ${brl(a.prev)} (${pct(a.p)})`)(admCalc(id,o)):''}</div></div>
+      <div><div class="nm">${esc(tituloObra(o))}</div><div class="sub">${esc(o.empreiteiro||'Empreiteiro não informado')} · ${o.casas?.length||0} casa(s) · ${brl(rm2Of(o))}/m² · contrato ${brl(c.contrato)} · prazo: ${esc(pz.v)}${canAdm()&&o.mcObra?(a=>a.propria?` · ADM ${brl(a.prev)} (obra própria IS, considerada paga)`:` · ADM ${brl(a.pago)} de ${brl(a.prev)} (${pct(a.p)})`)(admCalc(id,o)):''}</div></div>
       <span class="chip ${c.st}">${chipTxt[c.st]}</span>
       <div class="rg">${ruler(c.pExec,c.pPago,c.pSem,c.st)}<div class="ruler-legend"><span><span class="sw" style="background:var(--blue)"></span>Executado <b>${pct(c.pExec)}</b></span><span><span class="sw" style="background:var(--ink)"></span>Pago <b>${pct(c.pPago)}</b></span>${c.st!=='na'?`<span>${c.diff>0?'À frente da obra':'Saldo do empreiteiro'}: <b>${brl(Math.abs(c.diff))}</b></span>`:''}</div></div>
     </button>`;}).join('');
   return `<div class="list-head"><h2>Obras</h2>
     <div style="display:flex;gap:8px">${(isAdmin||DEMO)?'<button class="btn ghost" id="paramsBtn">Parâmetros</button>':''}<button class="btn blue" id="newBtn">Nova obra</button></div></div>
-    ${canAdm()&&Object.keys(ADM).length?(()=>{ let pv=0,pg=0,n=0; ids.forEach(id=>{const o=OBRAS[id]; if(!o.mcObra) return; const a=admCalc(id,o); pv+=a.prev; pg+=a.pago; n++;});
-      return n?`<div class="card" style="margin-bottom:12px"><h3>Taxa ADM das obras do app <span class="tag">só você vê</span></h3><div class="ruler-legend"><span>Previsto <b>${brl(pv)}</b></span><span>Pago <b>${brl(pg)}</b> (${pv?pct(pg/pv):'–'})</span><span>Saldo <b>${brl(pv-pg)}</b></span><span>${n} obra(s) ligada(s)</span></div></div>`:''; })():''}
+    ${canAdm()&&Object.keys(ADM).length?(()=>{ let pv=0,pg=0,n=0,np=0,vp=0; ids.forEach(id=>{const o=OBRAS[id]; if(!o.mcObra) return; const a=admCalc(id,o); pv+=a.prev; pg+=a.pago; n++; if(a.propria){np++; vp+=a.prev;}});
+      return n?`<div class="card" style="margin-bottom:12px"><h3>Taxa ADM das obras do app <span class="tag">só você vê</span></h3><div class="ruler-legend"><span>Previsto <b>${brl(pv)}</b></span><span>Pago <b>${brl(pg)}</b> (${pv?pct(pg/pv):'–'})</span><span>Saldo <b>${brl(pv-pg)}</b></span><span>${n} obra(s) ligada(s)${np?` · ${np} própria(s) da IS (${brl(vp)} considerado pago)`:''}</span></div></div>`:''; })():''}
     <div class="obras">${rows||'<div class="empty">Nenhuma obra cadastrada.</div>'}</div>
     <p class="hint" style="margin-top:14px">Barra azul = executado pela vistoria · traço escuro = pago acumulado · pontilhado = pago + pedido da semana. Verde: pago até o executado · amarelo: pago acima do executado até ${pct(PARAMS.tolV)} · vermelho: acima de ${pct(PARAMS.tolV)}.</p>`;
 }
@@ -934,6 +943,7 @@ function bind(){
   if(route.tab==='dados') bindFields(o,(f,v)=>saveObra(id,{[f]:v}));
   const aco=$('#admCasaObra'); if(aco) aco.onchange=()=>{ ADMCFG.porObra={...(ADMCFG.porObra||{})}; const v=num(aco.value); if(v>0) ADMCFG.porObra[id]=v; else delete ADMCFG.porObra[id]; saveAdmCfg(); };
   const acp=$('#admCasaPad'); if(acp) acp.onchange=()=>{ const v=num(acp.value); if(v>0){ ADMCFG.admCasa=v; saveAdmCfg(); } };
+  const apr=$('#admPropria'); if(apr) apr.onchange=()=>{ ADMCFG.propria={...(ADMCFG.propria||{}), [id]:apr.checked}; saveAdmCfg(); };
   const mo=$('#mcObra'); if(mo) mo.onchange=()=>saveObra(id,{mcObra:mo.value,mcAuto:false,mcManual:true});
   document.querySelectorAll('[data-mcix]').forEach(cb=>cb.onchange=()=>{ const k=cb.dataset.mcix, t=(OBRAS[id].mcIx||[]).filter(x=>x!==k); if(cb.checked) t.push(k); saveObra(id,{mcIx:t}); });
   document.querySelectorAll('[data-mctg]').forEach(b=>b.onclick=()=>{ const k=b.dataset.mctg, t=(OBRAS[id].mcToggle||[]).slice(), j=t.indexOf(k); if(j>=0) t.splice(j,1); else t.push(k); saveObra(id,{mcToggle:t}); });
@@ -972,7 +982,7 @@ function startRealtime(){
     autoLink();
   }, e=>console.warn('cinza_mc', e.code)));
   if(canAdm()) unsub.push(db.collection('cinza_adm').onSnapshot(s=>{
-    ADM={}; s.forEach(d=>{ const x=d.data(); if(d.id==='_config'){ ADMCFG={admCasa:17000,porObra:{},...x}; return; } if(d.id.startsWith('_')) return;
+    ADM={}; s.forEach(d=>{ const x=d.data(); if(d.id==='_config'){ ADMCFG={admCasa:17000,porObra:{},propria:{},...x}; return; } if(d.id.startsWith('_')) return;
       try{ ADM[d.id]={obra:x.obra||d.id,rows:JSON.parse(x.rows||'[]'),syncedAt:Number(x.syncedAt)||0,dataRef:x.dataRef||''}; }catch(e){} });
     const ae=document.activeElement; if((ae&&ae.tagName==='INPUT'&&ae.type!=='checkbox'&&ae.type!=='file')||IMPORT) return; render();
   }, e=>console.warn('cinza_adm', e.code)));
