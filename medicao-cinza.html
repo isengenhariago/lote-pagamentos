@@ -9,7 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
 <!--
   MEDIÇÃO DO CINZA – IS ENGENHARIA · Rev10.1 (07/12/2026)
-  Rev10.1: obras próprias da IS (SPE 1, IS 6, IS 7, IS 8…) não pagam taxa ADM: previsto aparece, mas conta como pago.
+  Rev10.1: obras próprias da IS (SPE 1, IS 6, IS 7, IS 8) não pagam taxa ADM: previsto aparece, mas conta como pago. Igor e Gomes (investidores) nunca entram.
   Rev10: publica cinza_obras/{id}.resumo (executado, pago, semana, tolerância) para o Lote de pagamentos conferir empreiteiro.
   Hospedagem: GitHub Pages (isengenhariago/lote-pagamentos). Dados: Firebase is-lote-pagamentos.
   Coleções: cinza_obras/{obraId} · cinza_config/params
@@ -406,9 +406,12 @@ function autoLink(){
 /* ---------- taxa de administração (só ADM_VIEW) ---------- */
 // Obra própria da IS (SPE 1, IS 6, IS 7, IS 8…): Iago não paga taxa ADM para si mesmo.
 // Padrão pelo nome (app ou Mais Controle); dá para marcar/desmarcar na aba Taxa ADM (cinza_adm/_config.propria).
-const ADM_PROPRIA_RE=/^\s*(spe\s*0*1|is\s*0*\d+)\b/i;
+const ADM_PROPRIA_RE=/^\s*(spe\s*0*1|is\s*0*[678])\b/i;   // só SPE 1, IS 6, IS 7, IS 8 (outra obra própria: marcar na aba Taxa ADM)
+const ADM_INVESTIDOR_RE=/igor|gomes/i;                         // SPEs de investidores: sempre pagam ADM
 function admPropriaPadrao(o){ const mc=(o&&o.mcObra&&(ADM[o.mcObra]?.obra||MC['obra-'+o.mcObra]?.obra||MC[o.mcObra]?.obra))||'';
-  return [o?.nomeCurto, tituloObra(o||{}), mc].some(n=>ADM_PROPRIA_RE.test(String(n||''))); }
+  const nomes=[o?.nomeCurto, o?.nome, tituloObra(o||{}), mc].map(n=>String(n||''));
+  if(nomes.some(n=>ADM_INVESTIDOR_RE.test(n))) return false;
+  return nomes.some(n=>ADM_PROPRIA_RE.test(n)); }
 function admPropria(id,o){ const m=ADMCFG.propria||{}; return (id in m) ? !!m[id] : admPropriaPadrao(o); }
 function admCalc(id,o){
   const d=(o&&o.mcObra&&ADM[o.mcObra])||null, n=(o.casas||[]).length;
