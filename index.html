@@ -253,7 +253,9 @@ function conta(it){ return it.contaManual || it.contaMC || OBRA_CONTA[it.obra] |
 function chaveBase(k){ k=String(k||"").trim(); if(!k) return ""; if(/^000201/.test(k)){ const e=emv(k)||{}; return e.chave?soDigitosOuTexto(e.chave):""; } return soDigitosOuTexto(k); }
 function chavesPagas(forn){ const f=norm(forn), s=new Set(); (HIST.itens||[]).forEach(h=>{ if(h.tipo==="Boleto"||norm(h.forn)!==f) return; const k=chaveBase(chave(h)); if(k) s.add(k); }); return s; }
 function chaveNova(it){ if(it.tipo==="Boleto" || !HIST.carregadoEm) return false; if(it.chaveAvulsa && it.confirmada) return false;
-  const k=chaveBase(chave(it)); if(!k) return false; const s=chavesPagas(it.forn); return s.size>0 && !s.has(k); }
+  const s=chavesPagas(it.forn); if(!s.size) return false; const d=pixDividido(it);
+  if(d) return d.partes.some(p=>!s.has(chaveBase(p.chave)));
+  const k=chaveBase(chave(it)); if(!k) return false; return !s.has(k); }
 function alertaChaveNova(it, paraIago){ if(!chaveNova(it)) return "";
   const n=chavesPagas(it.forn).size;
   if(paraIago) return `<div class="aviso" style="margin-top:8px">⚠ Chave diferente ${n>1?'das '+n+' chaves já pagas':'da chave já paga'} a este fornecedor${it.chaveNovaOk?' · <b>confirmada por ligação pela Emily</b>':' · <b>ainda não confirmada</b>'}.</div>`;
@@ -306,7 +308,7 @@ async function separar(it){
 function chave(it){ if(it.tipo==="Boleto") return soDigitos(it.linha||it.linhaManual||""); return it.chaveAvulsa || it.pixLanc || it.chaveManual || fornCad(it).chave || ""; }
 function fav(it){ return it.favManual || it.favLanc || fornCad(it).fav || (chave(it)?it.forn:""); }
 function ccInvalido(it){ const k=chave(it); return it.tipo!=="Boleto" && /^000201/.test(k) && !ccValido(k); }
-function pronto(it){ if(it.chaveAvulsa && !it.confirmada) return false; if(chaveNova(it) && !it.chaveNovaOk) return false; if(ccInvalido(it)) return false; if(boletoInvalido(it)) return false; return conta(it) && chave(it) && (it.tipo==="Boleto" || fav(it)); }
+function pronto(it){ if(it.chaveAvulsa && !it.confirmada) return false; { const d=pixDividido(it); if(d && !d.fecha) return false; } if(chaveNova(it) && !it.chaveNovaOk) return false; if(ccInvalido(it)) return false; if(boletoInvalido(it)) return false; return conta(it) && chave(it) && (it.tipo==="Boleto" || fav(it)); }
 function duplicado(it){ const k=chave(it); if(!k || !(it.tipo==="Boleto" || /^000201/.test(k))) return null;
   return st.itens.find(o=>o!==it && o.status!=="recusado" && chave(o)===k) || null; }
 function alertaHist(it, paraIago){ const j=it.jaPago; if(!j) return "";
@@ -334,7 +336,35 @@ function alertaCC(it){ const k=chave(it); const d=duplicado(it);
 function cpfValido(c){ if(!/^\d{11}$/.test(c)||/^(\d)\1{10}$/.test(c)) return false;
   let s=0; for(let i=0;i<9;i++) s+=+c[i]*(10-i); let d1=(s*10)%11%10; if(d1!==+c[9]) return false;
   s=0; for(let i=0;i<10;i++) s+=+c[i]*(11-i); return (s*10)%11%10===+c[10]; }
-function tipoChave(k){ k=(k||"").trim();
+// ---------- PIX DIVIDIDO: um pagamento com 2+ chaves e valores (ex.: 2 NFs de CNPJs diferentes) ----------
+// Aceita "VALOR 1.530 PIX: 62734361000119 / VALOR 560,0 PIX: 29720164000175",
+// "CNPJ Valor: 2.600,00: 627... / CNPJ Valor: 560,00: 297...", separados por " / ", ";", "|" ou quebra de linha.
+function valorBR(t){ t=String(t||"").trim(); if(!t) return NaN;
+  if(t.includes(",")) return parseFloat(t.replace(/\./g,"").replace(",","."));
+  if(/^\d{1,3}(\.\d{3})+$/.test(t)) return parseFloat(t.replace(/\./g,""));
+  return parseFloat(t); }
+function partesPix(k){ k=String(k||"").trim(); if(!k || /^000201/.test(k)) return null;
+  const segs=k.split(/\s+\/\s+|\s*[;|\n]\s*/).map(x=>x.trim()).filter(Boolean); if(segs.length<2) return null;
+  const out=[];
+  for(const sg of segs){
+    const mv=sg.match(/(?:valor|r\$)\s*:?\s*(?:r\$\s*)?(\d[\d.]*(?:,\d{1,2})?)/i); if(!mv) return null;
+    const valor=valorBR(mv[1]); if(!(valor>0)) return null;
+    const resto=sg.replace(mv[0]," ");
+    let cand=(resto.match(/(?:pix|chave)\s*:?\s*(.+)$/i)||[])[1]; if(!cand){ const ps=resto.split(":"); cand=ps[ps.length-1]; }
+    cand=String(cand||"").replace(/^\s*(cnpj|cpf|e-?mail|telefone|celular|aleat[oó]ria)\s*:?\s*/i,"").trim();
+    const t=tipoChave1(cand); if(!t || t.startsWith("⚠")) return null;
+    out.push({valor:Math.round(valor*100)/100, chave:cand, tipo:t});
+  }
+  return out; }
+function pixDividido(it){ if(!it || it.tipo==="Boleto") return null; const ps=partesPix(chave(it)); if(!ps) return null;
+  const soma=Math.round(ps.reduce((a,p)=>a+p.valor,0)*100)/100; return {partes:ps, soma, fecha:Math.abs(soma-it.valor)<0.01}; }
+function pixDivAviso(it){ const d=pixDividido(it); if(!d) return "";
+  const lista=d.partes.map((p,i)=>`Pix ${i+1}: ${brl(p.valor)} → ${p.chave} (${p.tipo})`).join("<br>");
+  return d.fecha
+    ? `<div class="agrup"><b>PIX DIVIDIDO · ${d.partes.length} Pix separados neste pagamento</b><br>${lista}</div>`
+    : `<div class="aviso" style="margin-top:8px">⚠ Pix dividido não fecha: soma das chaves ${brl(d.soma)} × valor do pagamento ${brl(it.valor)}. Corrija os valores na chave antes de liberar.<br>${lista}</div>`; }
+function tipoChave(k){ const ps=partesPix(k); if(ps) return `Pix dividido em ${ps.length} chaves`; return tipoChave1(k); }
+function tipoChave1(k){ k=(k||"").trim();
   if(!k) return "";
   if(/^0002\d{2}/.test(k)) return "Pix copia e cola";
   if(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(k)) return "Chave aleatória";
@@ -352,7 +382,7 @@ function legenda(it){
   const idx = it.composicao.map(p=>p.idx?'#'+p.idx:'').filter(Boolean).join(' ');
   return `PAGTO AGRUPADO (${it.composicao.length} lanç.${idx?' MC '+idx:''}) | ${it.forn} | ${it.desc} | ${partes} | Total ${brl(it.valor)}`; }
 function agrupHtml(it){ if(!agrupado(it)) return "";
-  return `<div class="agrup"><b>PAGAMENTO AGRUPADO · ${it.composicao.length} lançamentos · 1 Pix · mesma conta e mesma chave</b><br>Dar baixa em cada lançamento no Mais Controle com o mesmo comprovante:${it.composicao.map(p=>`<div class="pt"><span>${p.idx?'Índice '+esc(p.idx)+' · ':''}${esc(p.obra)}${p.etapa?' · '+esc(p.etapa):''}</span><span>${brl(p.valor)}</span></div>`).join('')}</div>`; }
+  return `<div class="agrup"><b>PAGAMENTO AGRUPADO · ${it.composicao.length} lançamentos · ${pixDividido(it)?pixDividido(it).partes.length+" Pix (chaves diferentes)":"1 Pix · mesma conta e mesma chave"}</b><br>Dar baixa em cada lançamento no Mais Controle com ${pixDividido(it)?"os comprovantes dos "+pixDividido(it).partes.length+" Pix":"o mesmo comprovante"}:${it.composicao.map(p=>`<div class="pt"><span>${p.idx?'Índice '+esc(p.idx)+' · ':''}${esc(p.obra)}${p.etapa?' · '+esc(p.etapa):''}</span><span>${brl(p.valor)}</span></div>`).join('')}</div>`; }
 const _h=new Date(); const HOJE = `${_h.getFullYear()}-${String(_h.getMonth()+1).padStart(2,"0")}-${String(_h.getDate()).padStart(2,"0")}`;
 function vencTxt(it){ if(!it.venc) return ""; if(it.vencISO && it.vencISO<HOJE) return `<span class="venc-alerta">VENCIDO ${esc(it.venc)}</span>`; if(it.vencISO===HOJE) return `<span class="venc-alerta">vence HOJE</span>`; return "vence "+esc(it.venc); }
 function ordenar(a){ return [...a].sort((x,y)=> conta(x).localeCompare(conta(y)) || String(x.vencISO||"").localeCompare(String(y.vencISO||""))); }
@@ -398,7 +428,7 @@ function renderEmily(){
     const cls = it.status==="recusado"?"rec": it.status==="conferido"?"ok": ok?"":"pend";
     h += `<article class="item ${cls}">
       <div class="linha1"><span class="forn">${esc(it.forn)}</span><span class="valor">${brl(it.valor)}</span></div>
-      <div class="meta">${[esc(it.oc), it.nf?'Doc. '+esc(it.nf):'', 'Obra '+esc(it.obra), esc(it.desc), it.etapa?esc(it.etapa):'', vencTxt(it), it.sol?'pedido por '+esc(it.sol):''].filter(Boolean).join(' · ')}</div>${agrupHtml(it)}${alertaHist(it)}${alertaChaveNova(it)}${alertaMedicao(it)}
+      <div class="meta">${[esc(it.oc), it.nf?'Doc. '+esc(it.nf):'', 'Obra '+esc(it.obra), esc(it.desc), it.etapa?esc(it.etapa):'', vencTxt(it), it.sol?'pedido por '+esc(it.sol):''].filter(Boolean).join(' · ')}</div>${agrupHtml(it)}${pixDivAviso(it)}${alertaHist(it)}${alertaChaveNova(it)}${alertaMedicao(it)}
       <div class="campos">
         <div class="campo"><label>Conta pagadora ${it.contaMC?'<span class="auto">do Mais Controle</span>':OBRA_CONTA[it.obra]?'<span class="auto">automático pela obra</span>':''}</label>
           ${c && !it.contaManual ? `<div class="val">${esc(c)}</div>` :
@@ -499,7 +529,7 @@ function renderIago(){
   const lote = ordenar(st.itens.filter(i=> st.shared ? i.status==="conferido" : i.status!=="recusado"));
   if(!lote.length){ $("#app").innerHTML=`<div class="vazio">${st.shared?`Nenhum pagamento no lote das ${st.janela} ainda.<br>Os itens aparecem aqui assim que a Emily conferir.`:`Nenhum lote neste aparelho.<br>Importe o arquivo que a Emily mandou no grupo (modo Emily → Importar pagamentos).`}</div>`; $("#rodInfo").innerHTML=""; return; }
   const pagos = lote.filter(i=>i.pago);
-  const falta = lote.filter(i=>!i.pago).reduce((a,b)=>a+b.valor,0);
+  const falta = lote.filter(i=>!i.pago).reduce((a,b)=>a+faltaItem(b),0);
   let h = `${MEU_ID?`<div class="meta" style="margin:0 2px 8px">Conectado como <b>${esc(USUARIOS[MEU_ID]||MEU_ID)}</b> · <a href="#" id="btnSair2">sair</a></div>`:''}${!st.shared?`<div class="meta" style="margin:0 2px 10px">Arquivo <b>${esc(st.arquivo)}</b> importado às ${esc(st.importadoEm)} neste aparelho. Pague só o que está na mensagem de lote da Emily.</div>`:''}<div class="progresso"><b>${pagos.length} de ${lote.length} pagos</b> · faltam ${brl(falta)}<div class="barra"><i style="width:${pagos.length/lote.length*100}%"></i></div></div>`;
   const grupos = {};
   lote.forEach(i=>{ (grupos[conta(i)] ||= []).push(i); });
@@ -517,9 +547,10 @@ function renderIago(){
         ${!pronto(it)?'<div class="aviso">Sem chave ou código de pagamento. Confirme com a Emily antes de pagar.</div>':''}${alertaHist(it,true)}
         ${it.tipo==="Boleto"
           ? `${alertaCC(it)}<div class="copiar"><div class="val">Boleto${it.venc?' · vence '+esc(it.venc):''}<br>${esc(chave(it))}</div><button class="btn pri" data-cp="${it.id}" data-q="chave">Copiar código</button></div>`
+          : pixDividido(it) ? pixDivIago(it)
           : `${it.chaveAvulsa?`<div class="meta" style="color:var(--ouro);font-weight:600;margin-top:6px">Chave diferente do cadastro · ${esc(tipoChave(it.chaveAvulsa))} · confirmada pela Emily</div>`:''}${alertaCC(it)}<div class="copiar"><div class="val">${esc(fav(it))}${it.cpf&&!it.pixLanc&&!it.chaveAvulsa?' · '+esc(it.cpf):''}<br><b style="word-break:break-all">${esc(chave(it))}</b>${tipoChave(chave(it))&&!/copia/.test(tipoChave(chave(it)))?`<br><span style="font-size:12px;color:var(--muted)">${esc(tipoChave(chave(it)))}</span>`:''}</div><button class="btn pri" data-cp="${it.id}" data-q="chave">${tipoChave(chave(it))==="Pix copia e cola"?"Copiar Pix copia e cola":"Copiar chave"}</button></div>`}
-        <div class="copiar"><div class="val" style="font-size:13px">${esc(legenda(it))}</div><button class="btn" data-cp="${it.id}" data-q="leg">Copiar legenda</button></div>
-        <label class="check"><input type="checkbox" data-pago="${it.id}" ${it.pago?'checked':''}> ${it.pago?'Pago'+(it.pagoPor&&it.pagoPor!==MEU_ID?' por '+esc(nome(it.pagoPor)):''):'Paguei'}</label>
+        ${pixDividido(it)?'':`<div class="copiar"><div class="val" style="font-size:13px">${esc(legenda(it))}</div><button class="btn" data-cp="${it.id}" data-q="leg">Copiar legenda</button></div>
+        <label class="check"><input type="checkbox" data-pago="${it.id}" ${it.pago?'checked':''}> ${it.pago?'Pago'+(it.pagoPor&&it.pagoPor!==MEU_ID?' por '+esc(nome(it.pagoPor)):''):'Paguei'}</label>`}
       </div>`;
     }
     h += `</section>`;
@@ -529,6 +560,17 @@ function renderIago(){
   $("#btnLote").disabled = false;
 }
 
+function pagosPix(it,n){ const a=Array.isArray(it.pagosPix)?it.pagosPix.slice(0,n):[]; while(a.length<n) a.push(!!it.pago); return a; }
+function faltaItem(it){ const d=pixDividido(it); if(!d||it.pago) return it.pago?0:it.valor; const pg=pagosPix(it,d.partes.length); return Math.round(d.partes.reduce((a,p,i)=>a+(pg[i]?0:p.valor),0)*100)/100; }
+function legendaPix(it,i){ const d=pixDividido(it); const p=d.partes[i]; return `PIX ${i+1}/${d.partes.length} ${brl(p.valor)} (total ${brl(it.valor)}) | ${legenda(it)}`; }
+function pixDivIago(it){ const d=pixDividido(it), pg=pagosPix(it,d.partes.length);
+  return `${it.chaveAvulsa?`<div class="meta" style="color:var(--ouro);font-weight:600;margin-top:6px">Chave diferente do cadastro · ${esc(tipoChave(it.chaveAvulsa))} · confirmada pela Emily</div>`:''}${alertaCC(it)}
+    <div class="agrup"><b>PIX DIVIDIDO · ${d.partes.length} Pix separados · ${brl(it.valor)}</b><br>Faça um Pix para cada chave abaixo. Marque cada um ao pagar.</div>
+    ${d.partes.map((p,i)=>`<div style="border:1px solid var(--linha,#e3e6ea);border-radius:10px;padding:8px 10px;margin-top:8px;${pg[i]?'opacity:.6':''}">
+      <div class="copiar"><div class="val">Pix ${i+1} de ${d.partes.length} · <b>${brl(p.valor)}</b> · ${esc(fav(it))}<br><b style="word-break:break-all">${esc(p.chave)}</b><br><span style="font-size:12px;color:var(--muted)">${esc(p.tipo)}</span></div><button class="btn pri" data-cp="${it.id}" data-q="p${i}">Copiar chave</button></div>
+      <div class="copiar"><div class="val" style="font-size:13px">${esc(legendaPix(it,i))}</div><button class="btn" data-cp="${it.id}" data-q="l${i}">Copiar legenda</button></div>
+      <label class="check"><input type="checkbox" data-pagopix="${it.id}" data-i="${i}" ${pg[i]?'checked':''}> ${pg[i]?'Pago':'Paguei'} Pix ${i+1} (${brl(p.valor)})</label></div>`).join('')}
+    ${it.pago?`<div class="meta" style="margin-top:6px;font-weight:600">Todos os ${d.partes.length} Pix pagos${it.pagoPor&&it.pagoPor!==MEU_ID?' por '+esc(nome(it.pagoPor)):''}</div>`:''}`; }
 function atualizarSelo(){ const el=document.getElementById("selo"); if(!el) return;
   el.textContent = st.telaAcesso ? "Acesso restrito" : st.carregando ? "Conectando…" : (st.arquivo ? `Lote importado às ${st.importadoEm}${st.shared?" · compartilhado":""}` : "Nenhum lote importado"); }
 function render(){ salvar(); atualizarSelo(); document.getElementById("rodape").style.display = (st.telaAcesso||st.modo==="hist") ? "none" : "";
@@ -544,8 +586,8 @@ function mensagem(){
   for(const [c,arr] of Object.entries(g)){
     m += `\n🏦 *${c.toUpperCase()}* (${brl(arr.reduce((a,b)=>a+b.valor,0))})\n`;
     arr.forEach(i=>{
-      m += `\n${legenda(i)}\n` + (agrupado(i) ? `🔗 Agrupado: 1 Pix para ${i.composicao.length} lançamentos (baixar cada um com o mesmo comprovante)\n` + i.composicao.map(p=>`   • ${p.idx?'#'+p.idx+' ':''}${p.obra}${p.etapa?' / '+p.etapa:''}: ${brl(p.valor)}`).join("\n") + "\n" : (i.etapa?`Etapa: ${i.etapa}\n`:""));
-      m += i.tipo==="Boleto" ? `Boleto${i.venc?' vence '+i.venc:''}: ${chave(i)}\n` + (duplicado(i)?"⚠ Conferir antes de pagar: mesmo código em outro pagamento\n":"") + (boletoValorDif(i)!=null?(boletoValorDif(i)>i.valor?`💲 Desconto: boleto ${brl(boletoValorDif(i))}, pagar ${brl(i.valor)} (conferir no app)\n`:`⚠ Valor no boleto ${brl(boletoValorDif(i))} diferente do lançamento\n`):"") : `Pix ${fav(i)}${i.chaveAvulsa?" (⚠ chave diferente do cadastro, confirmada)":""}: ${chave(i)}\n` + (alertaCC(i).includes("⚠")?"⚠ Conferir antes de pagar: código com valor, recebedor ou duplicidade divergente\n":"") + (i.jaPago&&i.jaPago.exato?"⚠ Este lançamento já consta como pago no histórico: confirmar antes de pagar\n":"");
+      m += `\n${legenda(i)}\n` + (agrupado(i) ? `🔗 Agrupado: ${pixDividido(i)?pixDividido(i).partes.length+" Pix":"1 Pix"} para ${i.composicao.length} lançamentos (baixar cada um com ${pixDividido(i)?"os comprovantes":"o mesmo comprovante"})\n` + i.composicao.map(p=>`   • ${p.idx?'#'+p.idx+' ':''}${p.obra}${p.etapa?' / '+p.etapa:''}: ${brl(p.valor)}`).join("\n") + "\n" : (i.etapa?`Etapa: ${i.etapa}\n`:""));
+      m += i.tipo==="Boleto" ? `Boleto${i.venc?' vence '+i.venc:''}: ${chave(i)}\n` + (duplicado(i)?"⚠ Conferir antes de pagar: mesmo código em outro pagamento\n":"") + (boletoValorDif(i)!=null?(boletoValorDif(i)>i.valor?`💲 Desconto: boleto ${brl(boletoValorDif(i))}, pagar ${brl(i.valor)} (conferir no app)\n`:`⚠ Valor no boleto ${brl(boletoValorDif(i))} diferente do lançamento\n`):"") : (pixDividido(i) ? `Pix dividido em ${pixDividido(i).partes.length} (${fav(i)}${i.chaveAvulsa?", ⚠ chave diferente do cadastro, confirmada":""}):\n` + pixDividido(i).partes.map((p,k)=>`   ${k+1}) ${brl(p.valor)} → ${p.chave}`).join("\n") + "\n" : `Pix ${fav(i)}${i.chaveAvulsa?" (⚠ chave diferente do cadastro, confirmada)":""}: ${chave(i)}\n`) + (alertaCC(i).includes("⚠")?"⚠ Conferir antes de pagar: código com valor, recebedor ou duplicidade divergente\n":"") + (i.jaPago&&i.jaPago.exato?"⚠ Este lançamento já consta como pago no histórico: confirmar antes de pagar\n":"");
     });
   }
   return m;
@@ -922,6 +964,8 @@ document.addEventListener("click", e=>{
   if(t.dataset.salvaavulsa){ const it=st.itens.find(i=>i.id==t.dataset.salvaavulsa); it.editando=false; gravar(it,{chaveAvulsa:it.chaveAvulsa||"", confirmada:!!it.confirmada}); toast(it.confirmada?"Chave salva":"Chave salva – falta confirmar"); }
   if(t.dataset.limpaavulsa){ const it=st.itens.find(i=>i.id==t.dataset.limpaavulsa); it.editando=false; gravar(it,{chaveAvulsa:"", confirmada:false}); }
   if(t.dataset.desf){ const it=st.itens.find(i=>i.id==t.dataset.desf); gravar(it,{status:"aberto", motivo:"", pago:false, pagoPor:"", pagoEm:0}); }
+  if(t.dataset.cp && /^[pl]\d+$/.test(t.dataset.q||"")){ const it=st.itens.find(i=>i.id==t.dataset.cp), d=pixDividido(it), k=+t.dataset.q.slice(1);
+    if(d&&d.partes[k]) t.dataset.q[0]==="p"?copiar(d.partes[k].chave,`Chave do Pix ${k+1}`):copiar(legendaPix(it,k),`Legenda do Pix ${k+1}`); return; }
   if(t.dataset.cp){ const it=st.itens.find(i=>i.id==t.dataset.cp); t.dataset.q==="chave"?copiar(chave(it), it.tipo==="Boleto"?"Código":"Chave Pix"):copiar(legenda(it),"Legenda"); }
 });
 document.addEventListener("change", e=>{
@@ -934,6 +978,10 @@ document.addEventListener("change", e=>{
   if(t.id==="histIni") HIST.ini=t.value; if(t.id==="histFim") HIST.fim=t.value;
   if(t.dataset.chavenova){ const it=st.itens.find(i=>i.id==t.dataset.chavenova); gravar(it,{chaveNovaOk:t.checked}); if(t.checked) toast("Chave nova confirmada"); }
   if(t.dataset.saldo!==undefined && t.dataset.saldo!==""){ const v=num(t.value); if(t.value.trim()==="") return; if(isNaN(v)){ toast("Saldo inválido"); return; } gravarSaldos({[t.dataset.saldo]:Math.round(v*100)/100}); toast("Saldo salvo"); }
+  if(t.dataset.pagopix){ const it=st.itens.find(i=>i.id==t.dataset.pagopix), d=pixDividido(it); if(!d) return;
+    const pg=pagosPix(it,d.partes.length); pg[+t.dataset.i]=t.checked; const todos=pg.every(Boolean);
+    gravar(it,{pagosPix:pg, pago:todos, pagoPor:todos?(it.pagoPor||MEU_ID||""):"", pagoEm:todos?(it.pagoEm||Date.now()):0});
+    toast(todos?"Todos os Pix pagos · a Emily vê na hora":`Pix ${+t.dataset.i+1} ${t.checked?"marcado como pago":"desmarcado"}`); }
   if(t.dataset.pago){ const it=st.itens.find(i=>i.id==t.dataset.pago); gravar(it,{pago:t.checked, pagoPor:t.checked?(MEU_ID||""):"", pagoEm:t.checked?Date.now():0}); if(t.checked) toast("Marcado como pago · a Emily vê na hora"); }
   if(t.dataset.chave||t.dataset.fav){ const it=st.itens.find(i=>i.id==(t.dataset.chave||t.dataset.fav)); gravar(it,{chaveManual:it.chaveManual||"", favManual:it.favManual||""}); }
   if(t.dataset.linha){ const it=st.itens.find(i=>i.id==t.dataset.linha); gravar(it,{linhaManual:it.linhaManual||""}); }
