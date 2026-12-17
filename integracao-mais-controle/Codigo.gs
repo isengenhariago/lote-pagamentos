@@ -1,5 +1,6 @@
 /**
  * Mais Controle → Medição do Cinza (IS Engenharia)
+ * Rev11.6 · 17/12/2026 (listarParaConferir: motivo 4, entrada de R$ 5 mil ou mais na obra que não é aporte)
  * Rev11.5 · 17/12/2026 (Estorno com aporte/retirada na descrição = retirada da conta da obra, abate do aportado; sai da lista da Emilly)
  * Rev11.4 · 17/12/2026 (aportes sem obra gravados em cinza_aportes/_semobra para o aviso no app; listarParaConferir só lista sem obra o que é aporte)
  * Rev11.3 · 17/12/2026 (listarParaConferir: planilha CSV para a Emilly vincular obra e corrigir natureza)
@@ -121,6 +122,8 @@ function resumoAdm() {
 function ehRetirada_(nat, desc) { return /estorno/.test(norm_(nat)) && /aporte|retirad/.test(norm_(desc)); }
 function ehAporte_(nat, desc) { nat = norm_(nat); if (/aporte/.test(nat)) return true; if (/estorno/.test(nat)) return false; return /(^|[^a-z])aporte/.test(norm_(desc)); }
 
+const ENTRADA_ALTA = 5000;   // motivo 4: recebimento na obra a partir deste valor que não conta como aporte
+
 /** Lista para a Emilly: recebimentos sem obra e aportes com natureza divergente. Lê o CSV salvo (não gasta cota). */
 function listarParaConferir() {
   const csv = csvSalvo_(T_REC); if (!csv) { Logger.log('Recebimentos ainda não baixados. Rode buscarAuxiliares().'); return; }
@@ -145,6 +148,10 @@ function listarParaConferir() {
         : 'Descrição diz aporte, natureza "' + g(r, 'nat') + '": se for aporte, vincular à obra e trocar a natureza para Aporte de Investidor; se não for, tirar "aporte" da descrição';
     }
     else if (temAporte && nat && !/aporte/.test(nat) && !/estorno/.test(nat)) { motivo = '2. Natureza a conferir'; fazer = 'Descrição diz aporte, natureza diz "' + g(r, 'nat') + '": se for aporte, trocar a natureza para Aporte de Investidor'; }
+    else if (v >= ENTRADA_ALTA && !ehAporte_(g(r, 'nat'), g(r, 'desc')) && !ehRetirada_(g(r, 'nat'), g(r, 'desc'))) {
+      motivo = '4. Entrada alta sem ser aporte';
+      fazer = 'Confirmar o que é. Venda, financiamento, repasse Caixa ou serviço: está certo. Se for aporte do investidor, trocar a natureza para Aporte de Investidor';
+    }
     if (!motivo) return;
     linhas.push([motivo, nomeObra[g(r, 'obra')] || g(r, 'cc') || '', dBr(g(r, 'rec')), br(v), g(r, 'cli'), g(r, 'desc'), g(r, 'nat'), g(r, 'conta'), g(r, 'doc'), g(r, 'id'), fazer]);
   });

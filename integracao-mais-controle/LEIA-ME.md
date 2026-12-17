@@ -2,6 +2,8 @@
 
 **Rev11 (17/12/2026):** também baixa a tabela `recebimentos` e grava em `cinza_aportes` (um documento por obra, mesmo id do `cinza_mc`).
 
+**Rev11.6:** `listarParaConferir` também lista "4. Entrada alta sem ser aporte" (R$ 5 mil ou mais na obra, natureza diferente de aporte; `ENTRADA_ALTA`).
+
 **Rev11.5:** estorno com "aporte"/"retirada" na descrição = retirada (abate do aportado); sai da lista de conferência.
 
 **Rev11.4:** aportes sem obra vão para `cinza_aportes/_semobra` (aviso na aba Aportes). `listarParaConferir()` lista só "Aporte sem obra" e "Natureza a conferir"; receitas da IS no centro Empresa (taxa ADM, juros) não entram.
