@@ -9,6 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
 <!--
   MEDIÇÃO DO CINZA – IS ENGENHARIA · Rev10.1 (07/12/2026)
+  Rev11.4 (17/12/2026): aba Aportes avisa aportes sem obra no Mais Controle (cinza_aportes/_semobra, gravado pelo Apps Script Rev11.4).
   Rev11.2 (17/12/2026): aporte pela natureza do Mais Controle (Aporte de Investidor/Capital); lote/terreno separado; natureza divergente marcada para conferir.
   Rev11 (17/12/2026): página principal com abas Medições · Taxa ADM · Aportes. Aportes: previsão pelo motor do
   Cronograma do Investidor Rev11 (isengenhariago/cronograma-investidor) × aportado real (Recebimentos do Mais Controle
@@ -287,6 +288,7 @@ let ADMCFG = {admCasa:17000, porObra:{}};   // cinza_adm/_config
 let APO = {};      // cinza_aportes: recebimentos do Mais Controle por obra (mesmo id do cinza_mc)
 let APOCFG = {porObra:{}};   // cinza_aportes/_config: dados do cronograma por obra
 let APOMAN = {};   // cinza_aportes/_manual: planilha de Recebimentos importada por obra
+let APOSEM = null; // cinza_aportes/_semobra: aportes recebidos sem obra vinculada no Mais Controle
 let LISTA_ABA = 'med';   // aba da página principal: med | adm | apo
 const canAdm = () => DEMO || (!!user && ADM_VIEW.includes(user.email));   // cinza_mc: pagamentos do Mais Controle por obra (gravados pelo script do Apps Script)
 let route = {v:'list'};
@@ -784,6 +786,14 @@ function admListView(){
     <div class="obras">${rows||'<div class="empty">Nenhuma obra cadastrada.</div>'}</div>
     <p class="hint" style="margin-top:14px">Toque na obra para ver os pagamentos e o favorecido. Pagamentos do Mais Controle com "taxa adm" na descrição.</p>`;
 }
+function apoSemObraCard(){
+  const r=(APOSEM&&APOSEM.rows)||[]; if(!r.length) return '';
+  const tot=r.reduce((a,x)=>a+num(x.valor),0);
+  const lin=r.slice().sort((a,b)=>a.data<b.data?1:-1).map(x=>`<tr><td>${fmtDate(x.data)}</td><td>${esc(x.cliente||'')}</td><td>${esc(x.desc||'')}</td><td>${esc(x.cat||'')}</td><td class="r">${brl(num(x.valor))}</td><td>${esc(x.id||'')}</td></tr>`).join('');
+  return `<div class="card" style="margin-bottom:12px;border-left:4px solid var(--warn);background:var(--warn-bg)"><h3>⚠ ${r.length} aporte(s) sem obra no Mais Controle · ${brl(tot)}</h3>
+    <p class="hint">Recebidos como aporte, mas sem obra vinculada: não entram em nenhuma obra abaixo. Vincule a obra no Mais Controle; corrige na próxima leitura semanal.${APOSEM.dataRef?' Dados do ERP até '+fmtDate(APOSEM.dataRef)+'.':''}</p>
+    <details><summary class="hint" style="cursor:pointer">Ver lançamentos</summary><div class="wrap"><table class="t"><thead><tr><th>Data</th><th>Cliente</th><th>Descrição</th><th>Natureza</th><th class="r">Valor</th><th>ID</th></tr></thead><tbody>${lin}</tbody></table></div></details></div>`;
+}
 function apoListView(){
   const ids=Object.keys(OBRAS).sort((a,b)=>tituloObra(OBRAS[a]).localeCompare(tituloObra(OBRAS[b])));
   let ph=0,ap=0,tt=0,n=0; const fora=[];
@@ -795,7 +805,7 @@ function apoListView(){
       <span class="chip ${a.st}">${apoStatusTxt(a)}</span>
       <div class="rg">${a.st==='na'?'':ruler(a.prevHoje/T,a.aportado/T,null,a.st==='ok'?'ok':'warn')}<div class="ruler-legend"><span><span class="sw" style="background:var(--blue)"></span>Previsto até hoje <b>${brl(a.prevHoje)}</b></span><span><span class="sw" style="background:var(--ink)"></span>Aportado <b>${brl(a.aportado)}</b></span><span>Falta aportar <b>${brl(Math.max(0,a.p.T-a.aportado))}</b></span></div></div>
     </button>`; }).join('');
-  return `<div class="card" style="margin-bottom:12px"><h3>Aportes das obras <span class="tag">só você vê</span></h3><div class="ruler-legend"><span>Previsto até hoje <b>${brl(ph)}</b></span><span>Aportado <b>${brl(ap)}</b></span><span>Diferença <b>${brl(ap-ph)}</b></span><span>Previsto nas obras <b>${brl(tt)}</b> · ${n} obra(s)</span></div></div>
+  return `${apoSemObraCard()}<div class="card" style="margin-bottom:12px"><h3>Aportes das obras <span class="tag">só você vê</span></h3><div class="ruler-legend"><span>Previsto até hoje <b>${brl(ph)}</b></span><span>Aportado <b>${brl(ap)}</b></span><span>Diferença <b>${brl(ap-ph)}</b></span><span>Previsto nas obras <b>${brl(tt)}</b> · ${n} obra(s)</span></div></div>
     <div class="obras">${rows||'<div class="empty">Nenhuma obra com investidor.</div>'}</div>
     ${fora.length?`<p class="hint" style="margin-top:14px">Fora desta aba (desmarcadas na obra): ${fora.map(id=>`<a href="#" data-openapo="${id}">${esc(tituloObra(OBRAS[id]))}</a>`).join(' · ')}. Para incluir, abra a obra → Aportes → marque "Entra na aba Aportes".</p>`:''}
     <p class="hint" style="margin-top:8px">Previsão pelo Cronograma do Investidor Rev11 (curva real de 7 obras). Barra azul = previsto até hoje · traço escuro = aportado. Verde: em dia ou adiantado · amarelo: abaixo até 8% do custo · vermelho: abaixo de 8%.</p>`;
@@ -1211,7 +1221,8 @@ function startRealtime(){
     const ae=document.activeElement; if((ae&&ae.tagName==='INPUT'&&ae.type!=='checkbox'&&ae.type!=='file')||IMPORT) return; render();
   }, e=>console.warn('cinza_adm', e.code)));
   if(canAdm()) unsub.push(db.collection('cinza_aportes').onSnapshot(s=>{
-    APO={}; APOMAN={}; s.forEach(d=>{ const x=d.data();
+    APO={}; APOMAN={}; APOSEM=null; s.forEach(d=>{ const x=d.data();
+      if(d.id==='_semobra'){ try{ APOSEM={rows:JSON.parse(x.rows||'[]'), syncedAt:Number(x.syncedAt)||0, dataRef:x.dataRef||''}; }catch(e){} return; }
       if(d.id==='_config'){ APOCFG={porObra:{},...x}; return; }
       if(d.id==='_manual'){ Object.entries(x).forEach(([k,v])=>{ try{ APOMAN[k]={rows:JSON.parse(v.rows||'[]'), em:num(v.em), arquivo:v.arquivo||''}; }catch(e){} }); return; }
       if(d.id.startsWith('_')) return;

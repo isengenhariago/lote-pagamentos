@@ -1,5 +1,6 @@
 /**
  * Mais Controle → Medição do Cinza (IS Engenharia)
+ * Rev11.4 · 17/12/2026 (aportes sem obra gravados em cinza_aportes/_semobra para o aviso no app; listarParaConferir só lista sem obra o que é aporte)
  * Rev11.3 · 17/12/2026 (listarParaConferir: planilha CSV para a Emilly vincular obra e corrigir natureza)
  * Rev11.2 · 17/12/2026 (conferirAportes e contagem pela natureza: Aporte de Investidor/Capital)
  * Rev11.1 · 17/12/2026 (analisarRecebimentos: como as entradas estão descritas, para classificar aporte)
@@ -128,13 +129,18 @@ function listarParaConferir() {
   const g = (r, k) => (i[k] >= 0 ? String(r[i[k]] == null ? '' : r[i[k]]).trim() : '');
   const br = v => v.toFixed(2).replace('.', ',');
   const dBr = s => { const d = dataIso_(s); return d ? d.split('-').reverse().join('/') : s; };
-  const linhas = [];
+  const linhas = [], ign = { n: 0, v: 0 };
   Rc.linhas.forEach(r => {
     if (!dataIso_(g(r, 'rec'))) return;                       // só o que já foi recebido
     const v = Math.abs(numero_(g(r, 'valor'))); if (!v) return;
     const nat = norm_(g(r, 'nat')), temAporte = /(^|[^a-z])aporte/.test(norm_(g(r, 'desc')));
     let motivo = '', fazer = '';
-    if (!g(r, 'obra')) { motivo = '1. Sem obra'; fazer = 'Vincular à obra certa no Mais Controle' + (/aporte/.test(nat) || temAporte ? ' (é aporte: hoje não aparece em nenhuma obra)' : ''); }
+    if (!g(r, 'obra')) {
+      if (!ehAporte_(g(r, 'nat'), g(r, 'desc'))) { ign.n++; ign.v += v; return; }   // receita da própria IS (taxa ADM, juros...) no centro Empresa: está certo
+      motivo = '1. Aporte sem obra';
+      fazer = /aporte/.test(nat) ? 'Vincular à obra certa no Mais Controle (é aporte: hoje não aparece em nenhuma obra)'
+        : 'Descrição diz aporte, natureza "' + g(r, 'nat') + '": se for aporte, vincular à obra e trocar a natureza para Aporte de Investidor; se não for, tirar "aporte" da descrição';
+    }
     else if (temAporte && nat && !/aporte/.test(nat) && !/estorno/.test(nat)) { motivo = '2. Natureza a conferir'; fazer = 'Descrição diz aporte, natureza diz "' + g(r, 'nat') + '": se for aporte, trocar a natureza para Aporte de Investidor'; }
     else if (temAporte && /estorno/.test(nat)) { motivo = '3. Estorno com "aporte"'; fazer = 'Confirmar: estorno NÃO conta como aporte. Se for aporte, trocar a natureza'; }
     if (!motivo) return;
@@ -148,6 +154,7 @@ function listarParaConferir() {
   const f = pasta_().createFile(nome, out, MimeType.CSV);
   const tot = {}; linhas.forEach(l => { const t = tot[l[0]] = tot[l[0]] || { n: 0, v: 0 }; t.n++; t.v += numero_(l[3]); });
   Object.keys(tot).sort().forEach(k => Logger.log('%s · %s lançamentos · R$ %s', k, tot[k].n, tot[k].v.toFixed(2)));
+  Logger.log('Fora da lista (sem obra mas não é aporte: taxa ADM, juros, serviços da IS no centro Empresa; está certo) · %s lançamentos · R$ %s', ign.n, ign.v.toFixed(2));
   Logger.log('Arquivo: %s', f.getUrl());
 }
 
@@ -412,7 +419,7 @@ function processar_(dataRef, lidoEm) {
       syncedAt: { integerValue: String(lidoEm) }, dataRef: { stringValue: dataRef } }, COLECAO_ADM));
   });
   // recebimentos (aportes do investidor) por obra, mesmo id de documento do cinza_mc
-  const idsApo = {}; let recLinhas = 0, recApo = 0;
+  const idsApo = {}; let recLinhas = 0, recApo = 0, recSemObra = 0, recSemObraV = 0;
   const csvR = csvSalvo_(T_REC);
   if (csvR) {
     const Rc = lerCsv_(csvR), h = Rc.cabN;
@@ -425,14 +432,18 @@ function processar_(dataRef, lidoEm) {
     if (mr.obraId < 0 || mr.valor < 0) avisos.push('Recebimentos sem colunas id_obra/valor reconhecidas: rode diagnostico().');
     else {
       const c = (r, k) => (mr[k] >= 0 ? String(r[mr[k]] == null ? '' : r[mr[k]]).trim() : '');
-      const porObraR = {};
+      const porObraR = {}, semObra = [];
       Rc.linhas.forEach(r => {
-        const ob = c(r, 'obraId'); if (!ob) return;
+        const ob = c(r, 'obraId');
         const dRec = dataIso_(c(r, 'drec'));
         if (mr.drec >= 0 && !dRec) return;                       // ainda não recebido
         const data = dRec || dataIso_(c(r, 'venc')); if (!data || data > hoje) return;
         const valor = Math.round(Math.abs(numero_(c(r, 'valor'))) * 100) / 100; if (!valor) return;
         const desc = c(r, 'desc'), parc = c(r, 'parc');
+        if (!ob) {                                                 // sem obra: só interessa se for aporte (vai para o aviso do app)
+          if (ehAporte_(c(r, 'cat'), desc)) semObra.push({ id: c(r, 'id'), data, valor, desc, cliente: c(r, 'cliente'), cat: c(r, 'cat'), cc: c(r, 'cc') });
+          return;
+        }
         (porObraR[ob] = porObraR[ob] || []).push({ id: (c(r, 'id') || [data, valor, desc].join('|')) + (parc ? '-' + parc : ''), data, valor, desc, cliente: c(r, 'cliente'), cat: c(r, 'cat') });
         recLinhas++; if (ehAporte_(c(r, 'cat'), desc)) recApo++;
       });
@@ -443,6 +454,9 @@ function processar_(dataRef, lidoEm) {
           syncedAt: { integerValue: String(lidoEm) }, dataRef: { stringValue: dataRef } }, COLECAO_APO));
       });
       listarDocs_(COLECAO_APO).forEach(n => { const id = n.split('/').pop(); if (id[0] !== '_' && !idsApo[id]) writes.push({ delete: n }); });
+      semObra.sort((a, b) => a.data < b.data ? -1 : 1);
+      writes.push(docWrite_('_semobra', { rows: { stringValue: JSON.stringify(semObra) }, syncedAt: { integerValue: String(lidoEm) }, dataRef: { stringValue: dataRef } }, COLECAO_APO));
+      recSemObra = semObra.length; recSemObraV = semObra.reduce((a, x) => a + x.valor, 0);
     }
   } else avisos.push('Tabela de recebimentos ainda não baixada: aportes só pela planilha importada no app.');
 
@@ -456,6 +470,7 @@ function processar_(dataRef, lidoEm) {
   Logger.log('OK: %s linhas lidas · %s gravadas (%s parcelas futuras fora) · %s obras (%s com etapa Mão de obra filtrada pelo orçamento). Dados do ERP até %s.', lidas, aceitas, futuras, Object.keys(ids).length, nFiltr, dataRef);
   Logger.log('Taxa ADM: %s pagamentos em %s obras (coleção %s).', admLinhas, Object.keys(idsAdm).length, COLECAO_ADM);
   Logger.log('Recebimentos: %s linhas (%s aportes pela natureza/descrição) em %s obras (coleção %s).', recLinhas, recApo, Object.keys(idsApo).length, COLECAO_APO);
+  if (recSemObra) Logger.log('AVISO: %s aportes SEM OBRA no Mais Controle (R$ %s): não entram em nenhuma obra. Rode listarParaConferir().', recSemObra, recSemObraV.toFixed(2));
   avisos.forEach(a => Logger.log('AVISO: ' + a));
 }
 

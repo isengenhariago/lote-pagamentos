@@ -1,6 +1,8 @@
 # Integração Mais Controle → Medição do Cinza (Rev11)
 
 **Rev11 (17/12/2026):** também baixa a tabela `recebimentos` e grava em `cinza_aportes` (um documento por obra, mesmo id do `cinza_mc`).
+
+**Rev11.4:** aportes sem obra vão para `cinza_aportes/_semobra` (aviso na aba Aportes). `listarParaConferir()` lista só "Aporte sem obra", "Natureza a conferir" e "Estorno com aporte"; receitas da IS no centro Empresa (taxa ADM, juros) não entram.
 O app separa como aporte o recebimento com "aporte" na descrição; juros, Pix e créditos aparecem como outras entradas.
 Só entra o que já foi recebido (data de recebimento preenchida). Para conferir: `conferirAportes()`.
 Depois de colar o código novo, rode `buscarAuxiliares()` uma vez para baixar os recebimentos sem esperar a semana.
