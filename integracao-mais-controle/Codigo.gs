@@ -1,11 +1,13 @@
 /**
  * Mais Controle → Medição do Cinza (IS Engenharia)
+ * Rev11 · 17/12/2026 (recebimentos → cinza_aportes: aportes dos investidores por obra; conferirAportes)
  * Rev09.1 · 04/12/2026 (taxa ADM por obra em cinza_adm; resumoAdm)
  *
  * Lê da "API para Relatórios" do Mais Controle (CSV, login e senha):
  *   lancamentos       → pagamentos (id_obra, indice_item_orcamento, parcelas…)
  *   obras             → nome de cada obra (id_obra → nome)
  *   items-orcamentos  → nome de cada etapa do orçamento (id_obra + índice → "Mão de obra")
+ *   recebimentos      → entradas na conta de cada obra (aportes do investidor), gravadas em cinza_aportes
  * Guarda os CSVs no Drive (pasta "Mais Controle API") e grava no Firestore (cinza_mc) os
  * lançamentos da etapa "Mão de obra" de cada obra, um documento por obra.
  * Lançamentos com "taxa adm" na descrição vão para cinza_adm (coleção que os engenheiros não leem)
@@ -19,6 +21,7 @@
  *   amostra()           mostra no log 6 lançamentos "EMPREITA ALAN" com todas as colunas (para conferir datas)
  *   conferir()          lista o que foi gravado para uma obra (padrão ARTHUR 1): empreita e taxa ADM, com totais
  *   resumoAdm()         uma linha por obra com a taxa ADM gravada: nº, total, 1ª e última data, descrições
+ *   conferirAportes()   uma linha por obra com os recebimentos gravados: total de aportes e de outras entradas
  *   instalar()          cria o gatilho de hora em hora (só consulta a API quando a cota renovou)
  *
  * Propriedades do script: MC_USUARIO, MC_SENHA, PLANO (semanal | diario | hora).
@@ -27,7 +30,8 @@
 const PROJETO_FIREBASE = 'is-lote-pagamentos';
 const COLECAO = 'cinza_mc';
 const API = 'https://api-clientes.maiscontroleerp.com.br/data-exports/';
-const T_LANC = 'lancamentos', T_OBRAS = 'obras', T_ITENS = 'items-orcamentos';
+const T_LANC = 'lancamentos', T_OBRAS = 'obras', T_ITENS = 'items-orcamentos', T_REC = 'recebimentos';
+const COLECAO_APO = 'cinza_aportes';   // recebimentos por obra; o app separa "aporte" na descrição
 const PASTA_DRIVE = 'Mais Controle API';
 const ETAPA_RE = /mao de obra/;   // nome da etapa do orçamento que entra na empreita
 const COLECAO_ADM = 'cinza_adm';
@@ -39,7 +43,7 @@ function testar() { sincronizar_(true); }
 function sincronizar() { sincronizar_(false); }   // gatilho
 
 function buscarAuxiliares() {
-  [T_OBRAS, T_ITENS].forEach(t => { const r = baixar_(t); Logger.log('%s: %s', t, r.ok ? 'ok' : r.msg); });
+  [T_OBRAS, T_ITENS, T_REC].forEach(t => { const r = baixar_(t); Logger.log('%s: %s', t, r.ok ? 'ok' : r.msg); });
   reprocessar();
 }
 
@@ -55,7 +59,7 @@ function instalar() {
 }
 
 function diagnostico() {
-  [T_LANC, T_OBRAS, T_ITENS].forEach(t => {
+  [T_LANC, T_OBRAS, T_ITENS, T_REC].forEach(t => {
     const csv = csvSalvo_(t);
     if (!csv) { Logger.log('%s: ainda não baixado.', t); return; }
     const x = lerCsv_(csv);
@@ -105,6 +109,18 @@ function resumoAdm() {
   Logger.log('TOTAL · %s pagamentos · %s obras · R$ %s', n, docs.length, tot.toFixed(2));
 }
 
+function conferirAportes() {
+  const r = UrlFetchApp.fetch(FS_ + '/' + COLECAO_APO + '?pageSize=300', { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } });
+  if (r.getResponseCode() !== 200) { Logger.log('Não consegui ler %s (HTTP %s).', COLECAO_APO, r.getResponseCode()); return; }
+  (JSON.parse(r.getContentText()).documents || []).forEach(d => {
+    const id = d.name.split('/').pop(); if (id[0] === '_') return;
+    const f = d.fields || {}, rows = JSON.parse((f.rows && f.rows.stringValue) || '[]');
+    const ap = rows.filter(x => /(^|[^a-z])aporte/.test(norm_(x.desc)));
+    Logger.log('%s · %s aportes R$ %s · outras entradas R$ %s · último %s', (f.obra && f.obra.stringValue) || id, ap.length,
+      ap.reduce((a, x) => a + x.valor, 0).toFixed(2), rows.filter(x => ap.indexOf(x) < 0).reduce((a, x) => a + x.valor, 0).toFixed(2), rows.length ? rows[rows.length - 1].data : '–');
+  });
+}
+
 function amostra() {
   const x = lerCsv_(csvSalvo_(T_LANC)), m = mapaLanc_(x.cabN);
   const alvo = x.linhas.filter(r => /EMPREITA ALAN/i.test(r[m.desc] || '')).slice(-6);
@@ -134,7 +150,7 @@ function sincronizar_(forcar) {
   P.deleteProperty('BLOQUEIO_ATE');
   P.setProperty('DATA_REF', isoBrt_(atualizacao));
   P.setProperty('LIDO_EM', String(agora));
-  [T_OBRAS, T_ITENS].forEach(t => { const x = baixar_(t); if (!x.ok) Logger.log('AVISO: %s não atualizada (%s). Usando a cópia salva.', t, x.msg); });
+  [T_OBRAS, T_ITENS, T_REC].forEach(t => { const x = baixar_(t); if (!x.ok) Logger.log('AVISO: %s não atualizada (%s). Usando a cópia salva.', t, x.msg); });
   processar_(isoBrt_(atualizacao), agora);
 }
 
@@ -326,15 +342,51 @@ function processar_(dataRef, lidoEm) {
     writes.push(docWrite_(docId, { obra: { stringValue: nomeDe(ob) }, obraId: { stringValue: ob }, rows: { stringValue: JSON.stringify(rows) },
       syncedAt: { integerValue: String(lidoEm) }, dataRef: { stringValue: dataRef } }, COLECAO_ADM));
   });
+  // recebimentos (aportes do investidor) por obra, mesmo id de documento do cinza_mc
+  const idsApo = {}; let recLinhas = 0, recApo = 0;
+  const csvR = csvSalvo_(T_REC);
+  if (csvR) {
+    const Rc = lerCsv_(csvR), h = Rc.cabN;
+    const mr = { obraId: achar_(h, [/^id obra$/]), cc: achar_(h, [/centro de custo/, /^obra$/]),
+      drec: achar_(h, [/data (de )?recebimento/, /data (de )?pagamento/, /data (da )?baixa/, /data liquidacao/]),
+      venc: achar_(h, [/data (de )?vencimento/, /^data competencia/, /^data lancamento/, /^data/]),
+      valor: achar_(h, [/valor recebido/, /total recebido/, /valor pago/, /valor parcela/, /^valor total/, /^valor/]),
+      desc: achar_(h, [/^descricao/, /descri/, /historico/]), cliente: achar_(h, [/^cliente/, /pagador/, /^nome cliente/]),
+      cat: achar_(h, [/^categoria/]), id: achar_(h, [/^id recebimento$/, /^id lancamento$/, /^id$/]), parc: achar_(h, [/numero parcela/, /^parcela/]) };
+    if (mr.obraId < 0 || mr.valor < 0) avisos.push('Recebimentos sem colunas id_obra/valor reconhecidas: rode diagnostico().');
+    else {
+      const c = (r, k) => (mr[k] >= 0 ? String(r[mr[k]] == null ? '' : r[mr[k]]).trim() : '');
+      const porObraR = {};
+      Rc.linhas.forEach(r => {
+        const ob = c(r, 'obraId'); if (!ob) return;
+        const dRec = dataIso_(c(r, 'drec'));
+        if (mr.drec >= 0 && !dRec) return;                       // ainda não recebido
+        const data = dRec || dataIso_(c(r, 'venc')); if (!data || data > hoje) return;
+        const valor = Math.round(Math.abs(numero_(c(r, 'valor'))) * 100) / 100; if (!valor) return;
+        const desc = c(r, 'desc'), parc = c(r, 'parc');
+        (porObraR[ob] = porObraR[ob] || []).push({ id: (c(r, 'id') || [data, valor, desc].join('|')) + (parc ? '-' + parc : ''), data, valor, desc, cliente: c(r, 'cliente'), cat: c(r, 'cat') });
+        recLinhas++; if (/(^|[^a-z])aporte/.test(norm_(desc))) recApo++;
+      });
+      Object.keys(porObraR).forEach(ob => {
+        const rows = porObraR[ob].sort((a, b) => a.data < b.data ? -1 : 1), docId = docIdDe(ob);
+        idsApo[docId] = 1;
+        writes.push(docWrite_(docId, { obra: { stringValue: nomeDe(ob) }, obraId: { stringValue: ob }, rows: { stringValue: JSON.stringify(rows) },
+          syncedAt: { integerValue: String(lidoEm) }, dataRef: { stringValue: dataRef } }, COLECAO_APO));
+      });
+      listarDocs_(COLECAO_APO).forEach(n => { const id = n.split('/').pop(); if (id[0] !== '_' && !idsApo[id]) writes.push({ delete: n }); });
+    }
+  } else avisos.push('Tabela de recebimentos ainda não baixada: aportes só pela planilha importada no app.');
+
   // remove documentos antigos (ex.: "sem-obra" da Rev07.1); documentos que começam com "_" (meta, config) ficam
   listarDocs_(COLECAO).forEach(n => { const id = n.split('/').pop(); if (id[0] !== '_' && !ids[id]) writes.push({ delete: n }); });
   listarDocs_(COLECAO_ADM).forEach(n => { const id = n.split('/').pop(); if (id[0] !== '_' && !idsAdm[id]) writes.push({ delete: n }); });
   for (let i = 0; i < writes.length; i += 400) commit_(writes.slice(i, i + 400));
 
   const nFiltr = Object.keys(porObra).filter(o => porObra[o].filtrada && porObra[o].rows.length).length;
-  gravarMeta_({ colunas: L.cab, mapa: M, linhasLidas: lidas, linhasGravadas: aceitas, parcelasFuturas: futuras, taxaAdmLinhas: admLinhas, taxaAdmObras: Object.keys(idsAdm).length, obras: Object.keys(ids).length, obrasComEtapaFiltrada: nFiltr, avisos, dataRef, em: lidoEm });
+  gravarMeta_({ colunas: L.cab, mapa: M, linhasLidas: lidas, linhasGravadas: aceitas, parcelasFuturas: futuras, taxaAdmLinhas: admLinhas, taxaAdmObras: Object.keys(idsAdm).length, recebimentos: recLinhas, aportes: recApo, aportesObras: Object.keys(idsApo).length, obras: Object.keys(ids).length, obrasComEtapaFiltrada: nFiltr, avisos, dataRef, em: lidoEm });
   Logger.log('OK: %s linhas lidas · %s gravadas (%s parcelas futuras fora) · %s obras (%s com etapa Mão de obra filtrada pelo orçamento). Dados do ERP até %s.', lidas, aceitas, futuras, Object.keys(ids).length, nFiltr, dataRef);
   Logger.log('Taxa ADM: %s pagamentos em %s obras (coleção %s).', admLinhas, Object.keys(idsAdm).length, COLECAO_ADM);
+  Logger.log('Recebimentos: %s linhas (%s com "aporte" na descrição) em %s obras (coleção %s).', recLinhas, recApo, Object.keys(idsApo).length, COLECAO_APO);
   avisos.forEach(a => Logger.log('AVISO: ' + a));
 }
 

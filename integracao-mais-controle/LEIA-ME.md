@@ -1,4 +1,9 @@
-# Integração Mais Controle → Medição do Cinza (Rev09)
+# Integração Mais Controle → Medição do Cinza (Rev11)
+
+**Rev11 (17/12/2026):** também baixa a tabela `recebimentos` e grava em `cinza_aportes` (um documento por obra, mesmo id do `cinza_mc`).
+O app separa como aporte o recebimento com "aporte" na descrição; juros, Pix e créditos aparecem como outras entradas.
+Só entra o que já foi recebido (data de recebimento preenchida). Para conferir: `conferirAportes()`.
+Depois de colar o código novo, rode `buscarAuxiliares()` uma vez para baixar os recebimentos sem esperar a semana.
 
 O script lê as tabelas **Lançamentos**, **Cadastro de Obras** e **Orçamentos** da *API para Relatórios* do Mais Controle e grava, por obra, os lançamentos da **etapa Mão de obra** no Firestore (`cinza_mc`). Isso inclui todas as categorias: empreita, materiais do empreiteiro (ALX, Zênite), boleto MEI e ferramentas. O app usa esses dados como **pago** e concilia com os pagamentos registrados nele, sem duplicar.
 
