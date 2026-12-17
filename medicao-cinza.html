@@ -475,9 +475,10 @@ const CRONO = (()=>{
   return {simular, sugC, SEMMES};
 })();
 const APORTE_RE=/(^|[^a-z])aporte/i;
+const APO_RM2_PADRAO=2100;   // R$/m² da obra sem taxa ADM quando o custo não é informado (Iago, 17/12/2026)
 function apoCfg(id){ return (APOCFG.porObra||{})[id]||{}; }
 function apoInvPadrao(o){ const n=String(o?.nomeCurto||'').trim().split(/\s+/)[0]||''; return n?n[0].toUpperCase()+n.slice(1).toLowerCase():''; }
-function apoAtiva(id,o){ const c=apoCfg(id); return c.ativa===undefined ? !admPropria(id,o) : !!c.ativa; }
+function apoAtiva(id,o){ const c=apoCfg(id); return c.ativa===undefined ? true : !!c.ativa; }   // todas as obras têm aporte (inclusive as próprias da IS)
 // recebimentos da obra: Mais Controle (API) ou planilha importada, o que for mais recente
 function apoRows(id,o){
   const api=(o&&o.mcObra&&APO[o.mcObra])||null, man=APOMAN[id]||null;
@@ -490,7 +491,7 @@ function apoRows(id,o){
 function apoParams(id,o){
   const c=apoCfg(id), casas=Math.max(1,(o.casas||[]).length);
   const areas=(o.casas||[]).map(x=>num(x.area)).filter(x=>x>0), area=areas.length?areas.reduce((a,b)=>a+b,0)/areas.length:65;
-  const rm2=num(c.rm2)||1865, custo=num(c.custo), obra=custo>0?custo:casas*area*rm2;
+  const rm2=num(c.rm2)||APO_RM2_PADRAO, custo=num(c.custo), obra=custo>0?custo:casas*area*rm2;
   const admCasa=num(ADMCFG.porObra?.[id])||num(ADMCFG.admCasa)||17000, adm=admPropria(id,o)?0:casas*admCasa;
   const C=num(c.C)||CRONO.sugC(casas), A=num(c.A)||2, Tm=num(c.T)||1, per=[1,2,4].includes(+c.per)?+c.per:1;
   const ini=c.ini||o.inicio||'';
@@ -518,12 +519,12 @@ function aportesTab(id,o){
   const a=apoCalc(id,o), p=a.p, c=apoCfg(id);
   const inp=(k,lab,val,ph,extra='')=>`<label class="f">${lab}<input data-apo="${k}" ${extra} value="${esc(val??'')}" placeholder="${esc(ph??'')}"></label>`;
   const cfg=`<div class="card"><h3>Dados do cronograma <span class="tag">só você vê</span></h3>
-    <label class="f" style="flex-direction:row;align-items:center;gap:8px;margin-bottom:8px"><input type="checkbox" id="apoAtiva" ${a.ativa?'checked':''} style="width:auto"> Obra com investidor (entra na aba Aportes)${c.ativa===undefined?' <span class="hint">(automático: obras próprias da IS ficam fora)</span>':''}</label>
+    <label class="f" style="flex-direction:row;align-items:center;gap:8px;margin-bottom:8px"><input type="checkbox" id="apoAtiva" ${a.ativa?'checked':''} style="width:auto"> Entra na aba Aportes${c.ativa===undefined?' <span class="hint">(todas as obras entram; desmarque só se a obra não tiver aporte)</span>':''}</label>
     <div class="grid4">
       ${inp('inv','Investidor',c.inv||'',apoInvPadrao(o))}
       ${inp('ini','Início da obra (gabarito)',c.ini||'',o.inicio||'','type="date"')}
       ${inp('custo','Custo da obra sem taxa ADM (R$)',c.custo?num(c.custo).toLocaleString('pt-BR'):'',`${brl(p.casas*p.area*p.rm2)} (área × R$/m²)`,'inputmode="decimal"')}
-      ${inp('rm2','R$/m² (se não tiver o custo)',c.rm2?num(c.rm2).toLocaleString('pt-BR'):'','1.865','inputmode="decimal"')}
+      ${inp('rm2','R$/m² (se não tiver o custo)',c.rm2?num(c.rm2).toLocaleString('pt-BR'):'',APO_RM2_PADRAO.toLocaleString('pt-BR'),'inputmode="decimal"')}
       ${inp('C','Cinza (meses)',c.C||'',String(CRONO.sugC(p.casas)).replace('.',','),'inputmode="decimal"')}
       ${inp('A','Acabamento (meses)',c.A||'','2','inputmode="decimal"')}
       ${inp('T','Elétrica, louças e doc. (meses)',c.T||'','1','inputmode="decimal"')}
@@ -770,13 +771,13 @@ function apoListView(){
     const a=apoCalc(id,o); n++; if(a.st!=='na'){ ph+=a.prevHoje; tt+=a.p.T; } ap+=a.aportado;
     const T=a.p.T||1;
     return `<button class="obra-row ${a.st}" data-openapo="${id}">
-      <div><div class="nm">${esc(tituloObra(o))}</div><div class="sub">${a.inv?'Investidor '+esc(a.inv)+' · ':''}${a.p.casas} casa(s) · previsto na obra ${brl(a.p.T)}${a.prox?` · próximo ${brl(a.prox.a)} em ${fmtDate(a.prox.data)}`:''}${a.fonte?'':' · sem recebimentos'}</div></div>
+      <div><div class="nm">${esc(tituloObra(o))}</div><div class="sub">${admPropria(id,o)?'Obra própria IS · ':(a.inv?'Investidor '+esc(a.inv)+' · ':'')}${a.p.casas} casa(s) · previsto na obra ${brl(a.p.T)}${a.prox?` · próximo ${brl(a.prox.a)} em ${fmtDate(a.prox.data)}`:''}${a.fonte?'':' · sem recebimentos'}</div></div>
       <span class="chip ${a.st}">${apoStatusTxt(a)}</span>
       <div class="rg">${a.st==='na'?'':ruler(a.prevHoje/T,a.aportado/T,null,a.st==='ok'?'ok':'warn')}<div class="ruler-legend"><span><span class="sw" style="background:var(--blue)"></span>Previsto até hoje <b>${brl(a.prevHoje)}</b></span><span><span class="sw" style="background:var(--ink)"></span>Aportado <b>${brl(a.aportado)}</b></span><span>Falta aportar <b>${brl(Math.max(0,a.p.T-a.aportado))}</b></span></div></div>
     </button>`; }).join('');
-  return `<div class="card" style="margin-bottom:12px"><h3>Aportes dos investidores <span class="tag">só você vê</span></h3><div class="ruler-legend"><span>Previsto até hoje <b>${brl(ph)}</b></span><span>Aportado <b>${brl(ap)}</b></span><span>Diferença <b>${brl(ap-ph)}</b></span><span>Previsto nas obras <b>${brl(tt)}</b> · ${n} obra(s)</span></div></div>
+  return `<div class="card" style="margin-bottom:12px"><h3>Aportes das obras <span class="tag">só você vê</span></h3><div class="ruler-legend"><span>Previsto até hoje <b>${brl(ph)}</b></span><span>Aportado <b>${brl(ap)}</b></span><span>Diferença <b>${brl(ap-ph)}</b></span><span>Previsto nas obras <b>${brl(tt)}</b> · ${n} obra(s)</span></div></div>
     <div class="obras">${rows||'<div class="empty">Nenhuma obra com investidor.</div>'}</div>
-    ${fora.length?`<p class="hint" style="margin-top:14px">Fora desta aba (obras próprias ou sem investidor): ${fora.map(id=>`<a href="#" data-openapo="${id}">${esc(tituloObra(OBRAS[id]))}</a>`).join(' · ')}. Para incluir, abra a obra → Aportes → marque "Obra com investidor".</p>`:''}
+    ${fora.length?`<p class="hint" style="margin-top:14px">Fora desta aba (desmarcadas na obra): ${fora.map(id=>`<a href="#" data-openapo="${id}">${esc(tituloObra(OBRAS[id]))}</a>`).join(' · ')}. Para incluir, abra a obra → Aportes → marque "Entra na aba Aportes".</p>`:''}
     <p class="hint" style="margin-top:8px">Previsão pelo Cronograma do Investidor Rev11 (curva real de 7 obras). Barra azul = previsto até hoje · traço escuro = aportado. Verde: em dia ou adiantado · amarelo: abaixo até 8% do custo · vermelho: abaixo de 8%.</p>`;
 }
 function obraFields(o){
