@@ -1,5 +1,6 @@
 /**
  * Mais Controle → Medição do Cinza (IS Engenharia)
+ * Rev11.3 · 17/12/2026 (listarParaConferir: planilha CSV para a Emilly vincular obra e corrigir natureza)
  * Rev11.2 · 17/12/2026 (conferirAportes e contagem pela natureza: Aporte de Investidor/Capital)
  * Rev11.1 · 17/12/2026 (analisarRecebimentos: como as entradas estão descritas, para classificar aporte)
  * Rev11 · 17/12/2026 (recebimentos → cinza_aportes: aportes dos investidores por obra; conferirAportes)
@@ -24,6 +25,7 @@
  *   conferir()          lista o que foi gravado para uma obra (padrão ARTHUR 1): empreita e taxa ADM, com totais
  *   resumoAdm()         uma linha por obra com a taxa ADM gravada: nº, total, 1ª e última data, descrições
  *   conferirAportes()   uma linha por obra com os recebimentos gravados: total de aportes e de outras entradas
+ *   listarParaConferir() gera no Drive (pasta Mais Controle API) a lista de recebimentos sem obra e de natureza a conferir (não gasta cota)
  *   analisarRecebimentos() totais por natureza, forma e conta, e as descrições mais comuns das entradas SEM "aporte" (lê o CSV salvo, não gasta cota)
  *   instalar()          cria o gatilho de hora em hora (só consulta a API quando a cota renovou)
  *
@@ -114,6 +116,40 @@ function resumoAdm() {
 
 // mesma regra do app (apoTipo): natureza Aporte → sim; Estorno → não; outra natureza → "aporte" na descrição
 function ehAporte_(nat, desc) { nat = norm_(nat); if (/aporte/.test(nat)) return true; if (/estorno/.test(nat)) return false; return /(^|[^a-z])aporte/.test(norm_(desc)); }
+
+/** Lista para a Emilly: recebimentos sem obra e aportes com natureza divergente. Lê o CSV salvo (não gasta cota). */
+function listarParaConferir() {
+  const csv = csvSalvo_(T_REC); if (!csv) { Logger.log('Recebimentos ainda não baixados. Rode buscarAuxiliares().'); return; }
+  const Rc = lerCsv_(csv), h = Rc.cabN, ix = re => achar_(h, [re]);
+  const i = { obra: ix(/^id obra$/), cc: ix(/centro de custo/), rec: ix(/data recebimento/), valor: ix(/valor recebido/), desc: ix(/^descricao/), nat: ix(/^natureza/),
+    cli: ix(/^cliente/), conta: ix(/conta bancaria/), doc: ix(/numero documento/), id: ix(/^id faturamento$/) };
+  const nomeObra = {}; const csvO = csvSalvo_(T_OBRAS);
+  if (csvO) { const O = lerCsv_(csvO), mo = mapaObras_(O.cabN); O.linhas.forEach(r => { nomeObra[String(r[mo.id]).trim()] = String(r[mo.nome]).trim(); }); }
+  const g = (r, k) => (i[k] >= 0 ? String(r[i[k]] == null ? '' : r[i[k]]).trim() : '');
+  const br = v => v.toFixed(2).replace('.', ',');
+  const dBr = s => { const d = dataIso_(s); return d ? d.split('-').reverse().join('/') : s; };
+  const linhas = [];
+  Rc.linhas.forEach(r => {
+    if (!dataIso_(g(r, 'rec'))) return;                       // só o que já foi recebido
+    const v = Math.abs(numero_(g(r, 'valor'))); if (!v) return;
+    const nat = norm_(g(r, 'nat')), temAporte = /(^|[^a-z])aporte/.test(norm_(g(r, 'desc')));
+    let motivo = '', fazer = '';
+    if (!g(r, 'obra')) { motivo = '1. Sem obra'; fazer = 'Vincular à obra certa no Mais Controle' + (/aporte/.test(nat) || temAporte ? ' (é aporte: hoje não aparece em nenhuma obra)' : ''); }
+    else if (temAporte && nat && !/aporte/.test(nat) && !/estorno/.test(nat)) { motivo = '2. Natureza a conferir'; fazer = 'Descrição diz aporte, natureza diz "' + g(r, 'nat') + '": se for aporte, trocar a natureza para Aporte de Investidor'; }
+    else if (temAporte && /estorno/.test(nat)) { motivo = '3. Estorno com "aporte"'; fazer = 'Confirmar: estorno NÃO conta como aporte. Se for aporte, trocar a natureza'; }
+    if (!motivo) return;
+    linhas.push([motivo, nomeObra[g(r, 'obra')] || g(r, 'cc') || '', dBr(g(r, 'rec')), br(v), g(r, 'cli'), g(r, 'desc'), g(r, 'nat'), g(r, 'conta'), g(r, 'doc'), g(r, 'id'), fazer]);
+  });
+  linhas.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
+  const cab = ['Motivo', 'Obra / centro de custo', 'Data recebimento', 'Valor', 'Cliente', 'Descrição', 'Natureza', 'Conta bancária', 'Nº documento', 'ID faturamento', 'O que fazer', 'Feito (Emilly)'];
+  const q = x => '"' + String(x).replace(/"/g, '""') + '"';
+  const out = '\uFEFF' + [cab].concat(linhas.map(l => l.concat(['']))).map(l => l.map(q).join(';')).join('\r\n');
+  const nome = 'Recebimentos para conferir ' + Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd') + '.csv';
+  const f = pasta_().createFile(nome, out, MimeType.CSV);
+  const tot = {}; linhas.forEach(l => { const t = tot[l[0]] = tot[l[0]] || { n: 0, v: 0 }; t.n++; t.v += numero_(l[3]); });
+  Object.keys(tot).sort().forEach(k => Logger.log('%s · %s lançamentos · R$ %s', k, tot[k].n, tot[k].v.toFixed(2)));
+  Logger.log('Arquivo: %s', f.getUrl());
+}
 
 function conferirAportes() {
   const r = UrlFetchApp.fetch(FS_ + '/' + COLECAO_APO + '?pageSize=300', { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } });
