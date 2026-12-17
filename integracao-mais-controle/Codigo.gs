@@ -1,5 +1,6 @@
 /**
  * Mais Controle → Medição do Cinza (IS Engenharia)
+ * Rev11.1 · 17/12/2026 (analisarRecebimentos: como as entradas estão descritas, para classificar aporte)
  * Rev11 · 17/12/2026 (recebimentos → cinza_aportes: aportes dos investidores por obra; conferirAportes)
  * Rev09.1 · 04/12/2026 (taxa ADM por obra em cinza_adm; resumoAdm)
  *
@@ -22,6 +23,7 @@
  *   conferir()          lista o que foi gravado para uma obra (padrão ARTHUR 1): empreita e taxa ADM, com totais
  *   resumoAdm()         uma linha por obra com a taxa ADM gravada: nº, total, 1ª e última data, descrições
  *   conferirAportes()   uma linha por obra com os recebimentos gravados: total de aportes e de outras entradas
+ *   analisarRecebimentos() totais por natureza, forma e conta, e as descrições mais comuns das entradas SEM "aporte" (lê o CSV salvo, não gasta cota)
  *   instalar()          cria o gatilho de hora em hora (só consulta a API quando a cota renovou)
  *
  * Propriedades do script: MC_USUARIO, MC_SENHA, PLANO (semanal | diario | hora).
@@ -119,6 +121,33 @@ function conferirAportes() {
     Logger.log('%s · %s aportes R$ %s · outras entradas R$ %s · último %s', (f.obra && f.obra.stringValue) || id, ap.length,
       ap.reduce((a, x) => a + x.valor, 0).toFixed(2), rows.filter(x => ap.indexOf(x) < 0).reduce((a, x) => a + x.valor, 0).toFixed(2), rows.length ? rows[rows.length - 1].data : '–');
   });
+}
+
+function analisarRecebimentos() {
+  const csv = csvSalvo_(T_REC); if (!csv) { Logger.log('Recebimentos ainda não baixados. Rode buscarAuxiliares().'); return; }
+  const Rc = lerCsv_(csv), h = Rc.cabN, ix = re => achar_(h, [re]);
+  const iO = ix(/^id obra$/), iR = ix(/data recebimento/), iV = ix(/valor recebido/), iD = ix(/^descricao/), iN = ix(/^natureza/), iF = ix(/forma recebimento/), iC = ix(/conta bancaria/), iCl = ix(/^cliente/);
+  const nomeObra = {}; const csvO = csvSalvo_(T_OBRAS);
+  if (csvO) { const O = lerCsv_(csvO), mo = mapaObras_(O.cabN); O.linhas.forEach(r => { nomeObra[String(r[mo.id]).trim()] = String(r[mo.nome]).trim(); }); }
+  const g = (r, i) => (i >= 0 ? String(r[i] == null ? '' : r[i]).trim() : '');
+  const soma = {}, add = (k, v) => { const x = soma[k] = soma[k] || { n: 0, v: 0 }; x.n++; x.v += v; };
+  const top = (pref, n) => Object.keys(soma).filter(k => k.indexOf(pref) === 0).sort((a, b) => soma[b].v - soma[a].v).slice(0, n)
+    .forEach(k => Logger.log('%s · %s lanç. · R$ %s', k.slice(pref.length), soma[k].n, soma[k].v.toFixed(2)));
+  let n = 0;
+  Rc.linhas.forEach(r => {
+    if (!dataIso_(g(r, iR))) return; const v = Math.abs(numero_(g(r, iV))); if (!v) return; n++;
+    const ap = /(^|[^a-z])aporte/.test(norm_(g(r, iD))) ? 'APORTE' : 'SEM aporte';
+    const descTipo = norm_(g(r, iD)).replace(/\d+[\d.,/-]*/g, '#').replace(/\s+/g, ' ').trim().slice(0, 50);
+    add('N|' + ap + ' | natureza: ' + (g(r, iN) || '(vazia)'), v);
+    add('F|' + ap + ' | forma: ' + (g(r, iF) || '(vazia)'), v);
+    add('C|' + ap + ' | conta: ' + (g(r, iC) || '(vazia)'), v);
+    if (ap !== 'APORTE') { add('D|' + descTipo + (g(r, iCl) ? ' · cliente ' + g(r, iCl).slice(0, 25) : ''), v); add('O|' + (nomeObra[g(r, iO)] || g(r, iO)), v); }
+  });
+  Logger.log('== %s recebimentos com data de recebimento ==', n);
+  Logger.log('== Por NATUREZA =='); top('N|', 30);
+  Logger.log('== Por FORMA de recebimento =='); top('F|', 20);
+  Logger.log('== Entradas SEM "aporte": 40 descrições mais altas (números trocados por #) =='); top('D|', 40);
+  Logger.log('== Entradas SEM "aporte" por obra (15 maiores) =='); top('O|', 15);
 }
 
 function amostra() {
@@ -352,7 +381,7 @@ function processar_(dataRef, lidoEm) {
       venc: achar_(h, [/data (de )?vencimento/, /^data competencia/, /^data lancamento/, /^data/]),
       valor: achar_(h, [/valor recebido/, /total recebido/, /valor pago/, /valor parcela/, /^valor total/, /^valor/]),
       desc: achar_(h, [/^descricao/, /descri/, /historico/]), cliente: achar_(h, [/^cliente/, /pagador/, /^nome cliente/]),
-      cat: achar_(h, [/^categoria/]), id: achar_(h, [/^id recebimento$/, /^id lancamento$/, /^id$/]), parc: achar_(h, [/numero parcela/, /^parcela/]) };
+      cat: achar_(h, [/^natureza/, /^categoria/]), id: achar_(h, [/^id faturamento$/, /^id recebimento$/, /^id lancamento$/, /^id$/]), parc: achar_(h, [/numero parcela/, /^parcela/]) };
     if (mr.obraId < 0 || mr.valor < 0) avisos.push('Recebimentos sem colunas id_obra/valor reconhecidas: rode diagnostico().');
     else {
       const c = (r, k) => (mr[k] >= 0 ? String(r[mr[k]] == null ? '' : r[mr[k]]).trim() : '');
