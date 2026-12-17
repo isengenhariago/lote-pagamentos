@@ -9,6 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
 <!--
   MEDIÇÃO DO CINZA – IS ENGENHARIA · Rev10.1 (07/12/2026)
+  Rev11.6 (17/12/2026): Emily (is.engenhariago@gmail.com) vê as abas Taxa ADM e Aportes.
   Rev11.5 (17/12/2026): Estorno com "aporte"/"retirada" na descrição = retirada da conta da obra: abate do aportado (Iago).
   Rev11.4 (17/12/2026): aba Aportes avisa aportes sem obra no Mais Controle (cinza_aportes/_semobra, gravado pelo Apps Script Rev11.4).
   Rev11.2 (17/12/2026): aporte pela natureza do Mais Controle (Aporte de Investidor/Capital); lote/terreno separado; natureza divergente marcada para conferir.
@@ -33,7 +34,7 @@ const firebaseConfig = {
 const ALLOWED_EMAILS = ["iago.egma@gmail.com","is.engenhariago@gmail.com","igorgrosa@gmail.com","eng.fernando159@gmail.com"];
 const ADMIN_EMAILS   = ["iago.egma@gmail.com","is.engenhariago@gmail.com","igorgrosa@gmail.com","eng.fernando159@gmail.com"];
 // Taxa ADM: aba visível só para estes e-mails. Os dados ficam em cinza_adm, que as regras do Firestore não liberam aos engenheiros.
-const ADM_VIEW       = ["iago.egma@gmail.com"];
+const ADM_VIEW       = ["iago.egma@gmail.com","is.engenhariago@gmail.com"];   // Iago e Emily (Rev11.6)
 </script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
@@ -538,7 +539,7 @@ function saveApoCfg(){ if(DEMO){ render(); return; } db.collection('cinza_aporte
 function aportesTab(id,o){
   const a=apoCalc(id,o), p=a.p, c=apoCfg(id);
   const inp=(k,lab,val,ph,extra='')=>`<label class="f">${lab}<input data-apo="${k}" ${extra} value="${esc(val??'')}" placeholder="${esc(ph??'')}"></label>`;
-  const cfg=`<div class="card"><h3>Dados do cronograma <span class="tag">só você vê</span></h3>
+  const cfg=`<div class="card"><h3>Dados do cronograma <span class="tag">só Iago e Emily</span></h3>
     <label class="f" style="flex-direction:row;align-items:center;gap:8px;margin-bottom:8px"><input type="checkbox" id="apoAtiva" ${a.ativa?'checked':''} style="width:auto"> Entra na aba Aportes${c.ativa===undefined?' <span class="hint">(todas as obras entram; desmarque só se a obra não tiver aporte)</span>':''}</label>
     <div class="grid4">
       ${inp('inv','Investidor',c.inv||'',apoInvPadrao(o))}
@@ -604,7 +605,7 @@ function admTab(id,o){
   if(!o.mcObra) return `<div class="card"><p class="hint">Ligue a obra ao Mais Controle em <b>Dados da obra</b> para ver a taxa ADM.</p></div>`;
   const recs=Object.entries(a.rec).sort((x,y)=>y[1]-x[1]).map(([k,v])=>`<tr><td>${esc(k)}</td><td class="r num">${brl(v,2)}</td><td class="r num">${a.pago?pct(v/a.pago):'–'}</td></tr>`).join('');
   let acc=0; const pags=a.rows.map(r=>{acc+=num(r.valor); return `<tr><td>${fmtDate(r.data)}</td><td class="r num">${brl(num(r.valor),2)}</td><td class="r num">${brl(acc,2)}</td><td>${esc(r.pagoA||'')}</td><td>${esc(r.desc||'')}</td></tr>`;}).join('');
-  return `<div class="card"><h3>Taxa de administração <span class="tag">só você vê</span>${a.propria?' <span class="tag">obra própria IS · considerada paga</span>':''}</h3>
+  return `<div class="card"><h3>Taxa de administração <span class="tag">só Iago e Emily</span>${a.propria?' <span class="tag">obra própria IS · considerada paga</span>':''}</h3>
     <div class="figs" style="margin:6px 0 12px">
       <div class="fig"><div class="l">Previsto</div><div class="v num">${brl(a.prev)}</div><div class="s">${a.n} casa(s) × ${brl(a.porCasa)}</div></div>
       <div class="fig"><div class="l">Pago</div><div class="v num ${over?'bad':''}">${brl(a.pago)}</div><div class="s">${a.propria?`obra própria: sem cobrança${a.pagoReal?' · '+brl(a.pagoReal)+' lançado no ERP':''}`:`${pct(a.p)} do previsto · ${a.rows.length} pagamento(s)`}</div></div>
@@ -783,7 +784,7 @@ function admListView(){
       <span class="chip ${st}">${a.propria?'Própria':(over?'Acima':(a.p>=0.999?'Quitada':'Saldo '+brl(a.saldo)))}</span>
       <div class="rg">${ruler(Math.min(a.p,1),-1)}<div class="ruler-legend"><span>Pago <b>${brl(a.pago)}</b> (${pct(a.p)})</span><span>Saldo <b>${brl(a.saldo)}</b></span></div></div>
     </button>`; }).join('');
-  return `<div class="card" style="margin-bottom:12px"><h3>Taxa ADM das obras do app <span class="tag">só você vê</span></h3><div class="ruler-legend"><span>Previsto <b>${brl(pv)}</b></span><span>Pago <b>${brl(pg)}</b> (${pv?pct(pg/pv):'–'})</span><span>Saldo <b>${brl(pv-pg)}</b></span><span>${n} obra(s) ligada(s)${np?` · ${np} própria(s) da IS (${brl(vp)} considerado pago)`:''}</span></div></div>
+  return `<div class="card" style="margin-bottom:12px"><h3>Taxa ADM das obras do app <span class="tag">só Iago e Emily</span></h3><div class="ruler-legend"><span>Previsto <b>${brl(pv)}</b></span><span>Pago <b>${brl(pg)}</b> (${pv?pct(pg/pv):'–'})</span><span>Saldo <b>${brl(pv-pg)}</b></span><span>${n} obra(s) ligada(s)${np?` · ${np} própria(s) da IS (${brl(vp)} considerado pago)`:''}</span></div></div>
     <div class="obras">${rows||'<div class="empty">Nenhuma obra cadastrada.</div>'}</div>
     <p class="hint" style="margin-top:14px">Toque na obra para ver os pagamentos e o favorecido. Pagamentos do Mais Controle com "taxa adm" na descrição.</p>`;
 }
@@ -806,7 +807,7 @@ function apoListView(){
       <span class="chip ${a.st}">${apoStatusTxt(a)}</span>
       <div class="rg">${a.st==='na'?'':ruler(a.prevHoje/T,a.aportado/T,null,a.st==='ok'?'ok':'warn')}<div class="ruler-legend"><span><span class="sw" style="background:var(--blue)"></span>Previsto até hoje <b>${brl(a.prevHoje)}</b></span><span><span class="sw" style="background:var(--ink)"></span>Aportado <b>${brl(a.aportado)}</b></span><span>Falta aportar <b>${brl(Math.max(0,a.p.T-a.aportado))}</b></span></div></div>
     </button>`; }).join('');
-  return `${apoSemObraCard()}<div class="card" style="margin-bottom:12px"><h3>Aportes das obras <span class="tag">só você vê</span></h3><div class="ruler-legend"><span>Previsto até hoje <b>${brl(ph)}</b></span><span>Aportado <b>${brl(ap)}</b></span><span>Diferença <b>${brl(ap-ph)}</b></span><span>Previsto nas obras <b>${brl(tt)}</b> · ${n} obra(s)</span></div></div>
+  return `${apoSemObraCard()}<div class="card" style="margin-bottom:12px"><h3>Aportes das obras <span class="tag">só Iago e Emily</span></h3><div class="ruler-legend"><span>Previsto até hoje <b>${brl(ph)}</b></span><span>Aportado <b>${brl(ap)}</b></span><span>Diferença <b>${brl(ap-ph)}</b></span><span>Previsto nas obras <b>${brl(tt)}</b> · ${n} obra(s)</span></div></div>
     <div class="obras">${rows||'<div class="empty">Nenhuma obra com investidor.</div>'}</div>
     ${fora.length?`<p class="hint" style="margin-top:14px">Fora desta aba (desmarcadas na obra): ${fora.map(id=>`<a href="#" data-openapo="${id}">${esc(tituloObra(OBRAS[id]))}</a>`).join(' · ')}. Para incluir, abra a obra → Aportes → marque "Entra na aba Aportes".</p>`:''}
     <p class="hint" style="margin-top:8px">Previsão pelo Cronograma do Investidor Rev11 (curva real de 7 obras). Barra azul = previsto até hoje · traço escuro = aportado. Verde: em dia ou adiantado · amarelo: abaixo até 8% do custo · vermelho: abaixo de 8%.</p>`;
