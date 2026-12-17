@@ -1,5 +1,6 @@
 /**
  * Mais Controle → Medição do Cinza (IS Engenharia)
+ * Rev11.5 · 17/12/2026 (Estorno com aporte/retirada na descrição = retirada da conta da obra, abate do aportado; sai da lista da Emilly)
  * Rev11.4 · 17/12/2026 (aportes sem obra gravados em cinza_aportes/_semobra para o aviso no app; listarParaConferir só lista sem obra o que é aporte)
  * Rev11.3 · 17/12/2026 (listarParaConferir: planilha CSV para a Emilly vincular obra e corrigir natureza)
  * Rev11.2 · 17/12/2026 (conferirAportes e contagem pela natureza: Aporte de Investidor/Capital)
@@ -116,6 +117,8 @@ function resumoAdm() {
 }
 
 // mesma regra do app (apoTipo): natureza Aporte → sim; Estorno → não; outra natureza → "aporte" na descrição
+// Estorno com "aporte"/"retirada" na descrição = dinheiro tirado da conta da obra: abate do aportado (Iago, 17/12/2026)
+function ehRetirada_(nat, desc) { return /estorno/.test(norm_(nat)) && /aporte|retirad/.test(norm_(desc)); }
 function ehAporte_(nat, desc) { nat = norm_(nat); if (/aporte/.test(nat)) return true; if (/estorno/.test(nat)) return false; return /(^|[^a-z])aporte/.test(norm_(desc)); }
 
 /** Lista para a Emilly: recebimentos sem obra e aportes com natureza divergente. Lê o CSV salvo (não gasta cota). */
@@ -142,7 +145,6 @@ function listarParaConferir() {
         : 'Descrição diz aporte, natureza "' + g(r, 'nat') + '": se for aporte, vincular à obra e trocar a natureza para Aporte de Investidor; se não for, tirar "aporte" da descrição';
     }
     else if (temAporte && nat && !/aporte/.test(nat) && !/estorno/.test(nat)) { motivo = '2. Natureza a conferir'; fazer = 'Descrição diz aporte, natureza diz "' + g(r, 'nat') + '": se for aporte, trocar a natureza para Aporte de Investidor'; }
-    else if (temAporte && /estorno/.test(nat)) { motivo = '3. Estorno com "aporte"'; fazer = 'Confirmar: estorno NÃO conta como aporte. Se for aporte, trocar a natureza'; }
     if (!motivo) return;
     linhas.push([motivo, nomeObra[g(r, 'obra')] || g(r, 'cc') || '', dBr(g(r, 'rec')), br(v), g(r, 'cli'), g(r, 'desc'), g(r, 'nat'), g(r, 'conta'), g(r, 'doc'), g(r, 'id'), fazer]);
   });
@@ -164,9 +166,10 @@ function conferirAportes() {
   (JSON.parse(r.getContentText()).documents || []).forEach(d => {
     const id = d.name.split('/').pop(); if (id[0] === '_') return;
     const f = d.fields || {}, rows = JSON.parse((f.rows && f.rows.stringValue) || '[]');
-    const ap = rows.filter(x => ehAporte_(x.cat, x.desc));
-    Logger.log('%s · %s aportes R$ %s · outras entradas R$ %s · último %s', (f.obra && f.obra.stringValue) || id, ap.length,
-      ap.reduce((a, x) => a + x.valor, 0).toFixed(2), rows.filter(x => ap.indexOf(x) < 0).reduce((a, x) => a + x.valor, 0).toFixed(2), rows.length ? rows[rows.length - 1].data : '–');
+    const ap = rows.filter(x => ehAporte_(x.cat, x.desc)), ret = rows.filter(x => ehRetirada_(x.cat, x.desc));
+    const sAp = ap.reduce((a, x) => a + x.valor, 0), sRet = ret.reduce((a, x) => a + x.valor, 0);
+    Logger.log('%s · %s aportes R$ %s · retiradas R$ %s · líquido R$ %s · outras entradas R$ %s · último %s', (f.obra && f.obra.stringValue) || id, ap.length,
+      sAp.toFixed(2), sRet.toFixed(2), (sAp - sRet).toFixed(2), rows.filter(x => ap.indexOf(x) < 0 && ret.indexOf(x) < 0).reduce((a, x) => a + x.valor, 0).toFixed(2), rows.length ? rows[rows.length - 1].data : '–');
   });
 }
 

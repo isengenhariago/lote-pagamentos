@@ -9,6 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
 <!--
   MEDIÇÃO DO CINZA – IS ENGENHARIA · Rev10.1 (07/12/2026)
+  Rev11.5 (17/12/2026): Estorno com "aporte"/"retirada" na descrição = retirada da conta da obra: abate do aportado (Iago).
   Rev11.4 (17/12/2026): aba Aportes avisa aportes sem obra no Mais Controle (cinza_aportes/_semobra, gravado pelo Apps Script Rev11.4).
   Rev11.2 (17/12/2026): aporte pela natureza do Mais Controle (Aporte de Investidor/Capital); lote/terreno separado; natureza divergente marcada para conferir.
   Rev11 (17/12/2026): página principal com abas Medições · Taxa ADM · Aportes. Aportes: previsão pelo motor do
@@ -488,7 +489,7 @@ function apoTipo(r){
   const nat=String(r.cat||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase(), desc=String(r.desc||'');
   let ap=false, conferir='';
   if(/aporte/.test(nat)) ap=true;
-  else if(/estorno/.test(nat)) ap=false;
+  else if(/estorno/.test(nat)) return (APORTE_RE.test(desc)||/retirad/i.test(desc))?{tipo:'retirada'}:{tipo:'outra'};   // retirada da conta da obra: abate do aportado
   else if(APORTE_RE.test(desc)){ ap=true; if(nat) conferir=r.cat; }
   if(!ap) return {tipo:'outra'};
   return {tipo:APO_LOTE_RE.test(desc)?'lote':'obra', conferir};
@@ -504,7 +505,7 @@ function apoRows(id,o){
   const src = usaMan ? {rows:man.rows||[], fonte:'planilha '+(man.arquivo||'importada')+' em '+new Date(num(man.em)).toLocaleDateString('pt-BR'), dataRef:''}
             : api ? {rows:api.rows||[], fonte:'Mais Controle', dataRef:api.dataRef||''} : {rows:[], fonte:'', dataRef:''};
   const rows=src.rows.slice().sort((a,b)=>(a.data||'').localeCompare(b.data||''));
-  const cls=rows.map(r=>({...r,...apoTipo(r)}));
+  const cls=rows.map(r=>{ const t=apoTipo(r); return t.tipo==='retirada'?{...r,tipo:'obra',retirada:true,valor:-Math.abs(num(r.valor))}:{...r,...t}; });
   return {...src, aportes:cls.filter(r=>r.tipo==='obra'), lote:cls.filter(r=>r.tipo==='lote'), outras:cls.filter(r=>r.tipo==='outra')};
 }
 function apoParams(id,o){
@@ -555,24 +556,24 @@ function aportesTab(id,o){
   const figs=`<div class="card"><h3>Aportes${a.inv?' · '+esc(a.inv):''}</h3>
     <div class="figs" style="margin:6px 0 12px">
       <div class="fig"><div class="l">Previsto até hoje</div><div class="v num">${brl(a.prevHoje)}</div><div class="s">${pct(pr)} de ${brl(p.T)}</div></div>
-      <div class="fig"><div class="l">Aportado na obra</div><div class="v num">${brl(a.aportado)}</div><div class="s">${pct(ap)} · ${a.aportes.length} aporte(s)${a.loteTot?' · + '+brl(a.loteTot)+' do lote':''}</div></div>
+      <div class="fig"><div class="l">Aportado na obra</div><div class="v num">${brl(a.aportado)}</div><div class="s">${pct(ap)} · ${a.aportes.filter(x=>!x.retirada).length} aporte(s)${a.aportes.some(x=>x.retirada)?' · retiradas −'+brl(-a.aportes.filter(x=>x.retirada).reduce((s,x)=>s+num(x.valor),0)):''}${a.loteTot?' · + '+brl(a.loteTot)+' do lote':''}</div></div>
       <div class="fig"><div class="l">${a.dif>=0?'Acima da previsão':'Abaixo da previsão'}</div><div class="v num ${a.st==='bad'?'bad':''}">${brl(Math.abs(a.dif))}</div><div class="s">aportado − previsto até hoje</div></div>
       <div class="fig"><div class="l">Próximo aporte previsto</div><div class="v num">${a.prox?brl(a.prox.a):'–'}</div><div class="s">${a.prox?fmtDate(a.prox.data)+(a.prox.final?' · documentação':''):'cronograma concluído'}</div></div>
       <div class="fig"><div class="l">Falta aportar (total)</div><div class="v num">${brl(Math.max(0,p.T-a.aportado))}</div><div class="s">${brl(p.T)} previstos na obra toda</div></div>
     </div>
     ${ruler(pr,ap,null,a.st==='ok'?'ok':'warn')}
     <div class="ruler-legend"><span><span class="sw" style="background:var(--blue)"></span>Previsto até hoje <b>${pct(pr)}</b></span><span><span class="sw" style="background:var(--ink)"></span>Aportado <b>${pct(ap)}</b></span></div>
-    <p class="hint" style="margin-top:6px">${a.nConferir?`<b style="color:var(--warn,#9a6a00)">⚠ ${a.nConferir} aporte(s) com natureza diferente de "Aporte" no Mais Controle: conferir na tabela abaixo.</b> `:''}${a.fonte?`Aporte = natureza "Aporte de Investidor/Capital" no Mais Controle (ou "aporte" na descrição) · lote/terreno separado · fonte: ${esc(a.fonte)}${a.dataRef?' (dados até '+fmtDate(a.dataRef)+')':''}.`:'Nenhum recebimento desta obra ainda. A integração com o Mais Controle traz os recebimentos toda semana; se precisar antes, importe o Excel de Recebimentos da obra abaixo.'}${a.outras.length?` Outras entradas que não contam como aporte (juros, venda, taxa ADM, estorno, serviços): ${brl(a.outrasTot,2)}.`:''}</p>
+    <p class="hint" style="margin-top:6px">${a.nConferir?`<b style="color:var(--warn,#9a6a00)">⚠ ${a.nConferir} aporte(s) com natureza diferente de "Aporte" no Mais Controle: conferir na tabela abaixo.</b> `:''}${a.fonte?`Aporte = natureza "Aporte de Investidor/Capital" no Mais Controle (ou "aporte" na descrição) · lote/terreno separado · estorno de aporte = retirada (abate) · fonte: ${esc(a.fonte)}${a.dataRef?' (dados até '+fmtDate(a.dataRef)+')':''}.`:'Nenhum recebimento desta obra ainda. A integração com o Mais Controle traz os recebimentos toda semana; se precisar antes, importe o Excel de Recebimentos da obra abaixo.'}${a.outras.length?` Outras entradas que não contam como aporte (juros, venda, taxa ADM, serviços): ${brl(a.outrasTot,2)}.`:''}</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><label class="btn ghost" style="cursor:pointer">Importar Recebimentos (Excel do Mais Controle)<input type="file" id="apoImp" accept=".xlsx,.xls,.csv" hidden></label>${APOMAN[id]?'<button class="btn ghost" id="apoLimpa">Apagar planilha importada</button>':''}</div></div>`;
   const hoje=iso(new Date());
   const realAte=d=>a.aportes.filter(x=>(x.data||'')<=d).reduce((s,x)=>s+num(x.valor),0);
   const lin=a.calls.map(cl=>`<tr${cl.data<=hoje?'':' style="color:var(--muted)"'}><td>${cl.n}</td><td>${fmtDate(cl.data)}</td><td class="r num">${brl(cl.a)}</td><td class="r num">${brl(cl.cum)}</td><td class="r num">${cl.data<=hoje?brl(realAte(cl.data)):''}</td><td>${cl.final?'Aporte final da documentação':''}</td></tr>`).join('');
-  const tagC=x=>x.conferir?` <span class="tag" style="color:var(--warn,#9a6a00)">conferir: natureza ${esc(x.conferir)}</span>`:'';
+  const tagC=x=>x.retirada?` <span class="tag" style="color:var(--bad)">retirada da conta · abate do aportado</span>`:x.conferir?` <span class="tag" style="color:var(--warn,#9a6a00)">conferir: natureza ${esc(x.conferir)}</span>`:'';
   let acc=0; const reais=a.aportes.map(x=>{acc+=num(x.valor); return `<tr><td>${fmtDate(x.data)}</td><td class="r num">${brl(num(x.valor),2)}</td><td class="r num">${brl(acc,2)}</td><td>${esc(x.cliente||'')}</td><td>${esc(x.desc||'')}${tagC(x)}</td></tr>`;}).join('');
   const lot=a.lote.map(x=>`<tr><td>${fmtDate(x.data)}</td><td class="r num">${brl(num(x.valor),2)}</td><td>${esc(x.cliente||'')}</td><td>${esc(x.desc||'')}${tagC(x)}</td></tr>`).join('');
   const out=a.outras.map(x=>`<tr><td>${fmtDate(x.data)}</td><td class="r num">${brl(num(x.valor),2)}</td><td>${esc(x.cat||'')}</td><td>${esc(x.desc||'')}</td></tr>`).join('');
   return cfg+figs+`<div class="card"><h3>Cronograma de aportes previsto</h3><div class="wrap"><table class="t"><thead><tr><th>Nº</th><th>Data</th><th class="r">Aporte</th><th class="r">Previsto acum.</th><th class="r">Aportado até a data</th><th></th></tr></thead><tbody>${lin}</tbody></table></div></div>
-  <div class="card"><h3>Aportes recebidos</h3><div class="wrap"><table class="t"><thead><tr><th>Data</th><th class="r">Valor</th><th class="r">Acumulado</th><th>Cliente</th><th>Descrição</th></tr></thead><tbody>${reais||'<tr><td colspan="5" class="hint">Nenhum aporte encontrado.</td></tr>'}</tbody></table></div></div>
+  <div class="card"><h3>Aportes recebidos e retiradas</h3><div class="wrap"><table class="t"><thead><tr><th>Data</th><th class="r">Valor</th><th class="r">Acumulado</th><th>Cliente</th><th>Descrição</th></tr></thead><tbody>${reais||'<tr><td colspan="5" class="hint">Nenhum aporte encontrado.</td></tr>'}</tbody></table></div></div>
   ${lot?`<div class="card"><h3>Aportes do lote / terreno <span class="tag">fora do cronograma da obra</span></h3><div class="wrap"><table class="t"><thead><tr><th>Data</th><th class="r">Valor</th><th>Cliente</th><th>Descrição</th></tr></thead><tbody>${lot}</tbody></table></div></div>`:''}
   ${out?`<div class="card"><h3>Outras entradas na conta <span class="tag">não contam como aporte</span></h3><div class="wrap"><table class="t"><thead><tr><th>Data</th><th class="r">Valor</th><th>Natureza</th><th>Descrição</th></tr></thead><tbody>${out}</tbody></table></div></div>`:''}`;
 }
