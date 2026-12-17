@@ -1,5 +1,6 @@
 /**
  * Mais Controle → Medição do Cinza (IS Engenharia)
+ * Rev11.2 · 17/12/2026 (conferirAportes e contagem pela natureza: Aporte de Investidor/Capital)
  * Rev11.1 · 17/12/2026 (analisarRecebimentos: como as entradas estão descritas, para classificar aporte)
  * Rev11 · 17/12/2026 (recebimentos → cinza_aportes: aportes dos investidores por obra; conferirAportes)
  * Rev09.1 · 04/12/2026 (taxa ADM por obra em cinza_adm; resumoAdm)
@@ -111,13 +112,16 @@ function resumoAdm() {
   Logger.log('TOTAL · %s pagamentos · %s obras · R$ %s', n, docs.length, tot.toFixed(2));
 }
 
+// mesma regra do app (apoTipo): natureza Aporte → sim; Estorno → não; outra natureza → "aporte" na descrição
+function ehAporte_(nat, desc) { nat = norm_(nat); if (/aporte/.test(nat)) return true; if (/estorno/.test(nat)) return false; return /(^|[^a-z])aporte/.test(norm_(desc)); }
+
 function conferirAportes() {
   const r = UrlFetchApp.fetch(FS_ + '/' + COLECAO_APO + '?pageSize=300', { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } });
   if (r.getResponseCode() !== 200) { Logger.log('Não consegui ler %s (HTTP %s).', COLECAO_APO, r.getResponseCode()); return; }
   (JSON.parse(r.getContentText()).documents || []).forEach(d => {
     const id = d.name.split('/').pop(); if (id[0] === '_') return;
     const f = d.fields || {}, rows = JSON.parse((f.rows && f.rows.stringValue) || '[]');
-    const ap = rows.filter(x => /(^|[^a-z])aporte/.test(norm_(x.desc)));
+    const ap = rows.filter(x => ehAporte_(x.cat, x.desc));
     Logger.log('%s · %s aportes R$ %s · outras entradas R$ %s · último %s', (f.obra && f.obra.stringValue) || id, ap.length,
       ap.reduce((a, x) => a + x.valor, 0).toFixed(2), rows.filter(x => ap.indexOf(x) < 0).reduce((a, x) => a + x.valor, 0).toFixed(2), rows.length ? rows[rows.length - 1].data : '–');
   });
@@ -394,7 +398,7 @@ function processar_(dataRef, lidoEm) {
         const valor = Math.round(Math.abs(numero_(c(r, 'valor'))) * 100) / 100; if (!valor) return;
         const desc = c(r, 'desc'), parc = c(r, 'parc');
         (porObraR[ob] = porObraR[ob] || []).push({ id: (c(r, 'id') || [data, valor, desc].join('|')) + (parc ? '-' + parc : ''), data, valor, desc, cliente: c(r, 'cliente'), cat: c(r, 'cat') });
-        recLinhas++; if (/(^|[^a-z])aporte/.test(norm_(desc))) recApo++;
+        recLinhas++; if (ehAporte_(c(r, 'cat'), desc)) recApo++;
       });
       Object.keys(porObraR).forEach(ob => {
         const rows = porObraR[ob].sort((a, b) => a.data < b.data ? -1 : 1), docId = docIdDe(ob);
@@ -415,7 +419,7 @@ function processar_(dataRef, lidoEm) {
   gravarMeta_({ colunas: L.cab, mapa: M, linhasLidas: lidas, linhasGravadas: aceitas, parcelasFuturas: futuras, taxaAdmLinhas: admLinhas, taxaAdmObras: Object.keys(idsAdm).length, recebimentos: recLinhas, aportes: recApo, aportesObras: Object.keys(idsApo).length, obras: Object.keys(ids).length, obrasComEtapaFiltrada: nFiltr, avisos, dataRef, em: lidoEm });
   Logger.log('OK: %s linhas lidas · %s gravadas (%s parcelas futuras fora) · %s obras (%s com etapa Mão de obra filtrada pelo orçamento). Dados do ERP até %s.', lidas, aceitas, futuras, Object.keys(ids).length, nFiltr, dataRef);
   Logger.log('Taxa ADM: %s pagamentos em %s obras (coleção %s).', admLinhas, Object.keys(idsAdm).length, COLECAO_ADM);
-  Logger.log('Recebimentos: %s linhas (%s com "aporte" na descrição) em %s obras (coleção %s).', recLinhas, recApo, Object.keys(idsApo).length, COLECAO_APO);
+  Logger.log('Recebimentos: %s linhas (%s aportes pela natureza/descrição) em %s obras (coleção %s).', recLinhas, recApo, Object.keys(idsApo).length, COLECAO_APO);
   avisos.forEach(a => Logger.log('AVISO: ' + a));
 }
 
