@@ -2,6 +2,8 @@
 
 **Rev11 (17/12/2026):** também baixa a tabela `recebimentos` e grava em `cinza_aportes` (um documento por obra, mesmo id do `cinza_mc`).
 
+**Rev12:** calcula o R$/m² real das últimas obras MCMV finalizadas (`rm2()`; grava `cinza_config/rm2` e publica pelo `doGet` para o cronograma). Precisa implantar como App da Web uma vez.
+
 **Rev11.6:** `listarParaConferir` também lista "4. Entrada alta sem ser aporte" (R$ 5 mil ou mais na obra, natureza diferente de aporte; `ENTRADA_ALTA`).
 
 **Rev11.5:** estorno com "aporte"/"retirada" na descrição = retirada (abate do aportado); sai da lista de conferência.

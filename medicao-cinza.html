@@ -9,6 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
 <!--
   MEDIÇÃO DO CINZA – IS ENGENHARIA · Rev10.1 (07/12/2026)
+  Rev12 (18/12/2026): R$/m² padrão dos aportes = média real das últimas obras MCMV finalizadas no Mais Controle (cinza_config/rm2, Apps Script Rev12), sem taxa ADM, com opção de corrigir pelo INCC.
   Rev11.6 (17/12/2026): Emily (is.engenhariago@gmail.com) vê as abas Taxa ADM e Aportes.
   Rev11.5 (17/12/2026): Estorno com "aporte"/"retirada" na descrição = retirada da conta da obra: abate do aportado (Iago).
   Rev11.4 (17/12/2026): aba Aportes avisa aportes sem obra no Mais Controle (cinza_aportes/_semobra, gravado pelo Apps Script Rev11.4).
@@ -290,6 +291,7 @@ let ADMCFG = {admCasa:17000, porObra:{}};   // cinza_adm/_config
 let APO = {};      // cinza_aportes: recebimentos do Mais Controle por obra (mesmo id do cinza_mc)
 let APOCFG = {porObra:{}};   // cinza_aportes/_config: dados do cronograma por obra
 let APOMAN = {};   // cinza_aportes/_manual: planilha de Recebimentos importada por obra
+let RM2AUTO = null; // cinza_config/rm2: R$/m² real das últimas obras finalizadas (Apps Script Rev12)
 let APOSEM = null; // cinza_aportes/_semobra: aportes recebidos sem obra vinculada no Mais Controle
 let LISTA_ABA = 'med';   // aba da página principal: med | adm | apo
 const canAdm = () => DEMO || (!!user && ADM_VIEW.includes(user.email));   // cinza_mc: pagamentos do Mais Controle por obra (gravados pelo script do Apps Script)
@@ -495,7 +497,21 @@ function apoTipo(r){
   if(!ap) return {tipo:'outra'};
   return {tipo:APO_LOTE_RE.test(desc)?'lote':'obra', conferir};
 }
-const APO_RM2_PADRAO=2100;   // R$/m² da obra sem taxa ADM quando o custo não é informado (Iago, 17/12/2026)
+const APO_RM2_PADRAO=2100;   // R$/m² da obra sem taxa ADM quando o custo não é informado e o cálculo automático não existe (Iago, 17/12/2026)
+// R$/m² automático: média ponderada pela área das últimas obras MCMV finalizadas no Mais Controle, sem taxa ADM
+// (o cronograma soma a taxa ADM por casa à parte). INCC ligado por padrão; desliga em APOCFG.rm2Incc=false.
+const rm2Incc=()=>APOCFG.rm2Incc!==false;
+function rm2Padrao(){ const m=RM2AUTO&&RM2AUTO.media; if(!m) return APO_RM2_PADRAO; return (rm2Incc()?m.rm2SemAdmIncc:m.rm2SemAdm)||APO_RM2_PADRAO; }
+function rm2Card(){
+  if(!RM2AUTO||!RM2AUTO.media) return `<div class="card" style="margin-bottom:12px"><h3>R$/m² de referência</h3><p class="hint">Usando ${brl(APO_RM2_PADRAO)}/m² fixo. O valor automático aparece depois da próxima leitura do Mais Controle (Apps Script Rev12) com obras finalizadas.</p></div>`;
+  const m=RM2AUTO.media, inc=rm2Incc(), v=(k,ki)=>brl(inc?m[ki]:m[k]);
+  const obs=(RM2AUTO.obras||[]).map(o=>`<tr><td>${esc(o.nome)}</td><td>${fmtDate(o.fim)}</td><td class="r num">${num(o.area).toLocaleString('pt-BR',{maximumFractionDigits:2})} m²${o.fonteArea==='Mais Controle'?' <span class="hint">(MC)</span>':''}</td><td class="r num">${brl(inc?o.rm2SemAdmIncc:o.rm2SemAdm)}</td><td class="r num">${brl(inc?o.rm2Incc:o.rm2)}</td><td class="r num">${inc?'×'+num(o.fator).toLocaleString('pt-BR',{minimumFractionDigits:4}):''}</td></tr>`).join('');
+  return `<div class="card" style="margin-bottom:12px"><h3>R$/m² de referência <span class="tag">${(RM2AUTO.obras||[]).length} obra(s) finalizada(s) mais recente(s)</span></h3>
+    <div class="ruler-legend"><span>Sem taxa ADM <b>${v('rm2SemAdm','rm2SemAdmIncc')}</b> (usado na previsão)</span><span>Com taxa ADM <b>${v('rm2','rm2Incc')}</b></span></div>
+    <label class="f" style="flex-direction:row;align-items:center;gap:8px;margin:8px 0"><input type="checkbox" id="rm2Incc" ${inc?'checked':''} style="width:auto"> Corrigir pelo INCC até ${RM2AUTO.inccAte?RM2AUTO.inccAte.split('-').reverse().join('/'):'o último mês'}</label>
+    <div class="wrap"><table class="t"><thead><tr><th>Obra de referência</th><th>Último lançamento</th><th class="r">Área</th><th class="r">R$/m² sem ADM</th><th class="r">R$/m² com ADM</th><th class="r">INCC</th></tr></thead><tbody>${obs}</tbody></table></div>
+    <p class="hint" style="margin-top:6px">Custo = todos os lançamentos da obra no Mais Controle, menos a compra do lote/terreno. Média ponderada pela área. Entram só obras MCMV com status finalizada (as ${RM2AUTO.n||2} mais recentes); para trocar a referência, finalize a obra no Mais Controle. A taxa ADM entra na previsão à parte, por casa. Atualizado em ${new Date(num(RM2AUTO.em)).toLocaleDateString('pt-BR')}.</p></div>`;
+}
 function apoCfg(id){ return (APOCFG.porObra||{})[id]||{}; }
 function apoInvPadrao(o){ const n=String(o?.nomeCurto||'').trim().split(/\s+/)[0]||''; return n?n[0].toUpperCase()+n.slice(1).toLowerCase():''; }
 function apoAtiva(id,o){ const c=apoCfg(id); return c.ativa===undefined ? true : !!c.ativa; }   // todas as obras têm aporte (inclusive as próprias da IS)
@@ -512,7 +528,7 @@ function apoRows(id,o){
 function apoParams(id,o){
   const c=apoCfg(id), casas=Math.max(1,(o.casas||[]).length);
   const areas=(o.casas||[]).map(x=>num(x.area)).filter(x=>x>0), area=areas.length?areas.reduce((a,b)=>a+b,0)/areas.length:65;
-  const rm2=num(c.rm2)||APO_RM2_PADRAO, custo=num(c.custo), obra=custo>0?custo:casas*area*rm2;
+  const rm2=num(c.rm2)||rm2Padrao(), custo=num(c.custo), obra=custo>0?custo:casas*area*rm2;
   const admCasa=num(ADMCFG.porObra?.[id])||num(ADMCFG.admCasa)||17000, adm=admPropria(id,o)?0:casas*admCasa;
   const C=num(c.C)||CRONO.sugC(casas), A=num(c.A)||2, Tm=num(c.T)||1, per=[1,2,4].includes(+c.per)?+c.per:1;
   const ini=c.ini||o.inicio||'';
@@ -545,7 +561,7 @@ function aportesTab(id,o){
       ${inp('inv','Investidor',c.inv||'',apoInvPadrao(o))}
       ${inp('ini','Início da obra (gabarito)',c.ini||'',o.inicio||'','type="date"')}
       ${inp('custo','Custo da obra sem taxa ADM (R$)',c.custo?num(c.custo).toLocaleString('pt-BR'):'',`${brl(p.casas*p.area*p.rm2)} (área × R$/m²)`,'inputmode="decimal"')}
-      ${inp('rm2','R$/m² (se não tiver o custo)',c.rm2?num(c.rm2).toLocaleString('pt-BR'):'',APO_RM2_PADRAO.toLocaleString('pt-BR'),'inputmode="decimal"')}
+      ${inp('rm2','R$/m² (se não tiver o custo)',c.rm2?num(c.rm2).toLocaleString('pt-BR'):'',Math.round(rm2Padrao()).toLocaleString('pt-BR')+' (padrão)','inputmode="decimal"')}
       ${inp('C','Cinza (meses)',c.C||'',String(CRONO.sugC(p.casas)).replace('.',','),'inputmode="decimal"')}
       ${inp('A','Acabamento (meses)',c.A||'','2','inputmode="decimal"')}
       ${inp('T','Elétrica, louças e doc. (meses)',c.T||'','1','inputmode="decimal"')}
@@ -807,7 +823,7 @@ function apoListView(){
       <span class="chip ${a.st}">${apoStatusTxt(a)}</span>
       <div class="rg">${a.st==='na'?'':ruler(a.prevHoje/T,a.aportado/T,null,a.st==='ok'?'ok':'warn')}<div class="ruler-legend"><span><span class="sw" style="background:var(--blue)"></span>Previsto até hoje <b>${brl(a.prevHoje)}</b></span><span><span class="sw" style="background:var(--ink)"></span>Aportado <b>${brl(a.aportado)}</b></span><span>Falta aportar <b>${brl(Math.max(0,a.p.T-a.aportado))}</b></span></div></div>
     </button>`; }).join('');
-  return `${apoSemObraCard()}<div class="card" style="margin-bottom:12px"><h3>Aportes das obras <span class="tag">só Iago e Emily</span></h3><div class="ruler-legend"><span>Previsto até hoje <b>${brl(ph)}</b></span><span>Aportado <b>${brl(ap)}</b></span><span>Diferença <b>${brl(ap-ph)}</b></span><span>Previsto nas obras <b>${brl(tt)}</b> · ${n} obra(s)</span></div></div>
+  return `${apoSemObraCard()}${rm2Card()}<div class="card" style="margin-bottom:12px"><h3>Aportes das obras <span class="tag">só Iago e Emily</span></h3><div class="ruler-legend"><span>Previsto até hoje <b>${brl(ph)}</b></span><span>Aportado <b>${brl(ap)}</b></span><span>Diferença <b>${brl(ap-ph)}</b></span><span>Previsto nas obras <b>${brl(tt)}</b> · ${n} obra(s)</span></div></div>
     <div class="obras">${rows||'<div class="empty">Nenhuma obra com investidor.</div>'}</div>
     ${fora.length?`<p class="hint" style="margin-top:14px">Fora desta aba (desmarcadas na obra): ${fora.map(id=>`<a href="#" data-openapo="${id}">${esc(tituloObra(OBRAS[id]))}</a>`).join(' · ')}. Para incluir, abra a obra → Aportes → marque "Entra na aba Aportes".</p>`:''}
     <p class="hint" style="margin-top:8px">Previsão pelo Cronograma do Investidor Rev11 (curva real de 7 obras). Barra azul = previsto até hoje · traço escuro = aportado. Verde: em dia ou adiantado · amarelo: abaixo até 8% do custo · vermelho: abaixo de 8%.</p>`;
@@ -1105,6 +1121,7 @@ function bind(){
   document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go({v:b.dataset.go}));
   document.querySelectorAll('[data-aba]').forEach(b=>b.onclick=()=>{ LISTA_ABA=b.dataset.aba; render(); });
   document.querySelectorAll('[data-openadm]').forEach(b=>b.onclick=e=>{ e.preventDefault(); go({v:'obra',id:b.dataset.openadm,tab:'adm',casa:0}); });
+  const ri=$('#rm2Incc'); if(ri) ri.onchange=()=>{ APOCFG={...APOCFG,rm2Incc:ri.checked}; saveApoCfg(); };
   document.querySelectorAll('[data-openapo]').forEach(b=>b.onclick=e=>{ e.preventDefault(); go({v:'obra',id:b.dataset.openapo,tab:'aportes',casa:0}); });
   const nb=$('#newBtn'); if(nb) nb.onclick=()=>go({v:'nova'});
   const pb=$('#paramsBtn'); if(pb) pb.onclick=()=>go({v:'params'});
@@ -1222,6 +1239,7 @@ function startRealtime(){
       try{ ADM[d.id]={obra:x.obra||d.id,rows:JSON.parse(x.rows||'[]'),syncedAt:Number(x.syncedAt)||0,dataRef:x.dataRef||''}; }catch(e){} });
     const ae=document.activeElement; if((ae&&ae.tagName==='INPUT'&&ae.type!=='checkbox'&&ae.type!=='file')||IMPORT) return; render();
   }, e=>console.warn('cinza_adm', e.code)));
+  if(canAdm()) unsub.push(db.collection('cinza_config').doc('rm2').onSnapshot(d=>{ try{ RM2AUTO=d.exists?JSON.parse(d.data().json||'null'):null; }catch(e){ RM2AUTO=null; } render(); }, e=>console.warn('rm2', e.code)));
   if(canAdm()) unsub.push(db.collection('cinza_aportes').onSnapshot(s=>{
     APO={}; APOMAN={}; APOSEM=null; s.forEach(d=>{ const x=d.data();
       if(d.id==='_semobra'){ try{ APOSEM={rows:JSON.parse(x.rows||'[]'), syncedAt:Number(x.syncedAt)||0, dataRef:x.dataRef||''}; }catch(e){} return; }

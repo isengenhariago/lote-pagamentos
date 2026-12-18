@@ -1,5 +1,6 @@
 /**
  * Mais Controle → Medição do Cinza (IS Engenharia)
+ * Rev12 · 18/12/2026 (R$/m² real das últimas obras MCMV finalizadas no Mais Controle: cinza_config/rm2 + endereço público para o cronograma)
  * Rev11.6 · 17/12/2026 (listarParaConferir: motivo 4, entrada de R$ 5 mil ou mais na obra que não é aporte)
  * Rev11.5 · 17/12/2026 (Estorno com aporte/retirada na descrição = retirada da conta da obra, abate do aportado; sai da lista da Emilly)
  * Rev11.4 · 17/12/2026 (aportes sem obra gravados em cinza_aportes/_semobra para o aviso no app; listarParaConferir só lista sem obra o que é aporte)
@@ -30,9 +31,16 @@
  *   conferirAportes()   uma linha por obra com os recebimentos gravados: total de aportes e de outras entradas
  *   listarParaConferir() gera no Drive (pasta Mais Controle API) a lista de recebimentos sem obra e de natureza a conferir (não gasta cota)
  *   analisarRecebimentos() totais por natureza, forma e conta, e as descrições mais comuns das entradas SEM "aporte" (lê o CSV salvo, não gasta cota)
+ *   rm2()               recalcula e mostra no log o R$/m² das últimas obras finalizadas (não gasta cota)
  *   instalar()          cria o gatilho de hora em hora (só consulta a API quando a cota renovou)
  *
- * Propriedades do script: MC_USUARIO, MC_SENHA, PLANO (semanal | diario | hora).
+ * Propriedades do script: MC_USUARIO, MC_SENHA, PLANO (semanal | diario | hora), RM2_OBRAS (opcional, padrão 2).
+ *
+ * R$/m² (Rev12): a cada leitura, pega as RM2_OBRAS obras MCMV mais recentes com status finalizada no Mais Controle,
+ * soma TODOS os lançamentos (só sai a compra do lote/terreno) e divide pela área construída (casas do app de medição;
+ * sem a obra no app, area_total do Mais Controle). Guarda com e sem taxa ADM, com e sem correção pelo INCC (BCB 192),
+ * em cinza_config/rm2 e na propriedade RM2_JSON, que o doGet() publica para o Cronograma do Investidor
+ * (Implantar → Nova implantação → App da Web, executar como eu, acesso qualquer pessoa).
  */
 
 const PROJETO_FIREBASE = 'is-lote-pagamentos';
@@ -482,6 +490,116 @@ function processar_(dataRef, lidoEm) {
   Logger.log('Recebimentos: %s linhas (%s aportes pela natureza/descrição) em %s obras (coleção %s).', recLinhas, recApo, Object.keys(idsApo).length, COLECAO_APO);
   if (recSemObra) Logger.log('AVISO: %s aportes SEM OBRA no Mais Controle (R$ %s): não entram em nenhuma obra. Rode listarParaConferir().', recSemObra, recSemObraV.toFixed(2));
   avisos.forEach(a => Logger.log('AVISO: ' + a));
+  try { calcularRm2_(lidoEm, false); } catch (e) { Logger.log('AVISO: R$/m² não calculado (%s).', e.message); }
+}
+
+/* ===================== R$/m² DAS OBRAS FINALIZADAS (Rev12) ===================== */
+const RM2_OBRAS_PADRAO = 2;                                   // quantas obras finalizadas mais recentes entram na média
+const RM2_FORA_RE = /at home|atena|apolo|jacaranda/;          // fora da média: não é MCMV (nome normalizado)
+const RM2_LOTE_RE = /terreno|(^|[^a-z])lote([^a-z]|$)/;       // compra do lote/terreno: não é custo da obra (taxas lançadas na obra entram)
+const RM2_FIM_RE = /finaliz|conclu|encerr|entreg/;            // status_obra que conta como finalizada
+const INCC_SERIE = 192;                                       // INCC (FGV) mensal, série SGS do Banco Central
+
+function rm2() { const r = calcularRm2_(Date.now(), true); if (r) Logger.log('JSON publicado: %s', JSON.stringify(r).slice(0, 1500)); }
+
+/** Endereço público para o cronograma: devolve só o resumo do R$/m² (sem lançamentos). */
+function doGet() {
+  const j = PropertiesService.getScriptProperties().getProperty('RM2_JSON') || '{}';
+  return ContentService.createTextOutput(j).setMimeType(ContentService.MimeType.JSON);
+}
+
+function calcularRm2_(lidoEm, verbose) {
+  const csvL = csvSalvo_(T_LANC), csvO = csvSalvo_(T_OBRAS);
+  if (!csvL || !csvO) { Logger.log('R$/m²: lançamentos ou obras ainda não baixados.'); return null; }
+  const P = PropertiesService.getScriptProperties();
+  const nObras = Math.max(1, Number(P.getProperty('RM2_OBRAS')) || RM2_OBRAS_PADRAO);
+  const hoje = isoBrt_(Date.now());
+  // obras do Mais Controle: status, tipo e área
+  const O = lerCsv_(csvO), ho = O.cabN, io = mapaObras_(ho);
+  const iSt = achar_(ho, [/^status obra$/, /status|situacao/]), iTp = achar_(ho, [/^tipo obra$/]), iAr = achar_(ho, [/^area total$/, /^area/]), iUn = achar_(ho, [/unidade area/]);
+  const obras = {}, stats = {}, tipos = {};
+  O.linhas.forEach(r => {
+    const id = String(r[io.id] == null ? '' : r[io.id]).trim(); if (!id) return;
+    const st = iSt >= 0 ? String(r[iSt] || '').trim() : '', tp = iTp >= 0 ? String(r[iTp] || '').trim() : '';
+    stats[st || '(vazio)'] = (stats[st || '(vazio)'] || 0) + 1; tipos[tp || '(vazio)'] = (tipos[tp || '(vazio)'] || 0) + 1;
+    const un = iUn >= 0 ? norm_(r[iUn]) : '';
+    obras[id] = { id, nome: String(r[io.nome] || '').trim(), status: st, tipo: tp, areaMc: (!un || /m/.test(un)) && iAr >= 0 ? numero_(r[iAr]) : 0 };
+  });
+  if (verbose) { Logger.log('status_obra no Mais Controle: %s', JSON.stringify(stats)); Logger.log('tipo_obra: %s', JSON.stringify(tipos)); }
+  // custo por obra: todos os lançamentos (inclusive parcelas a vencer), menos a compra do lote
+  const L = lerCsv_(csvL), M = mapaLanc_(L.cabN), cel = (r, k) => (M[k] >= 0 ? String(r[M[k]] == null ? '' : r[M[k]]).trim() : '');
+  const cus = {};
+  L.linhas.forEach(r => {
+    const ob = cel(r, 'obraId'); if (!ob || !obras[ob]) return;
+    const vp = Math.abs(numero_(cel(r, 'vparc'))), vt = Math.abs(numero_(cel(r, 'total'))), v = vp > 0 ? vp : vt; if (!v) return;
+    const data = dataIso_(cel(r, 'venc')) || dataIso_(cel(r, 'comp')) || dataIso_(cel(r, 'dlanc'));
+    const c = cus[ob] = cus[ob] || { total: 0, adm: 0, lote: 0, ult: '', loteDesc: {} };
+    const d = norm_(cel(r, 'desc')), cat = norm_(cel(r, 'cat'));
+    if (RM2_LOTE_RE.test(d) || RM2_LOTE_RE.test(cat)) { c.lote += v; c.loteDesc[cel(r, 'desc')] = (c.loteDesc[cel(r, 'desc')] || 0) + v; return; }
+    c.total += v; if (ADM_RE.test(d)) c.adm += v;
+    if (data && data <= hoje && data > c.ult) c.ult = data;
+  });
+  // área e casas pelo app de medição (cinza_obras.mcObra = "obra-<id>")
+  const app = {};
+  lerColecao_('cinza_obras').forEach(o => {
+    const mc = String(o.mcObra || '').replace(/^obra-/, ''); if (!mc) return;
+    const casas = (o.casas || []).map(c => numero_(c && c.area)).filter(a => a > 0);
+    if (casas.length) app[mc] = { area: casas.reduce((a, b) => a + b, 0), casas: casas.length, nome: o.nomeCurto || '' };
+  });
+  const fins = Object.keys(obras).map(id => obras[id]).filter(o => RM2_FIM_RE.test(norm_(o.status)) && cus[o.id] && cus[o.id].total > 0)
+    .filter(o => !RM2_FORA_RE.test(norm_(o.nome + ' ' + (app[o.id] ? app[o.id].nome : ''))))
+    .map(o => { const c = cus[o.id], a = app[o.id];
+      return { id: o.id, nome: o.nome, tipo: o.tipo, fim: c.ult, area: a ? a.area : o.areaMc, fonteArea: a ? 'app' : (o.areaMc ? 'Mais Controle' : ''), casas: a ? a.casas : 0,
+        custo: c.total, adm: c.adm, lote: c.lote }; })
+    .filter(o => o.area > 0 && o.fim)
+    .sort((a, b) => a.fim < b.fim ? 1 : -1);
+  const semArea = Object.keys(obras).filter(id => RM2_FIM_RE.test(norm_(obras[id].status)) && cus[id] && !(app[id] || obras[id].areaMc)).map(id => obras[id].nome);
+  if (!fins.length) { Logger.log('R$/m²: nenhuma obra MCMV finalizada com área. Marque as obras como finalizadas no Mais Controle.%s', semArea.length ? ' Sem área: ' + semArea.join(', ') : ''); return null; }
+  const usa = fins.slice(0, nObras);
+  // INCC: fator do mês seguinte ao fim da obra até o último índice publicado
+  let incc = [];
+  try { const r = UrlFetchApp.fetch('https://api.bcb.gov.br/dados/serie/bcdata.sgs.' + INCC_SERIE + '/dados/ultimos/72?formato=json', { muteHttpExceptions: true });
+    if (r.getResponseCode() === 200) incc = JSON.parse(r.getContentText()).map(x => ({ m: x.data.split('/').reverse().join('-').slice(0, 7), v: Number(String(x.valor).replace(',', '.')) })); } catch (e) {}
+  const inccAte = incc.length ? incc[incc.length - 1].m : '';
+  const r2 = x => Math.round(x * 100) / 100;
+  usa.forEach(o => { const mf = o.fim.slice(0, 7); o.fator = incc.filter(x => x.m > mf).reduce((f, x) => f * (1 + x.v / 100), 1);
+    o.rm2 = r2(o.custo / o.area); o.rm2SemAdm = r2((o.custo - o.adm) / o.area); o.rm2Incc = r2(o.rm2 * o.fator); o.rm2SemAdmIncc = r2(o.rm2SemAdm * o.fator); });
+  const A = usa.reduce((s, o) => s + o.area, 0), soma = k => usa.reduce((s, o) => s + o[k] * o.area, 0) / A;
+  const out = { em: lidoEm, obras: usa.map(o => ({ nome: o.nome, fim: o.fim, area: r2(o.area), fonteArea: o.fonteArea, casas: o.casas, rm2: o.rm2, rm2SemAdm: o.rm2SemAdm, rm2Incc: o.rm2Incc, rm2SemAdmIncc: o.rm2SemAdmIncc, fator: Math.round(o.fator * 10000) / 10000 })),
+    media: { rm2: r2(soma('rm2')), rm2SemAdm: r2(soma('rm2SemAdm')), rm2Incc: r2(soma('rm2Incc')), rm2SemAdmIncc: r2(soma('rm2SemAdmIncc')) },
+    n: nObras, inccAte, inccSerie: INCC_SERIE, candidatas: fins.slice(0, 8).map(o => o.nome + ' (' + o.fim + ')') };
+  P.setProperty('RM2_JSON', JSON.stringify(out));
+  commit_([docWrite_('rm2', { json: { stringValue: JSON.stringify(out) }, em: { integerValue: String(lidoEm) } }, 'cinza_config')]);
+  Logger.log('R$/m² (média das %s obras finalizadas mais recentes, ponderada pela área): com ADM R$ %s · sem ADM R$ %s · corrigido INCC até %s: com ADM R$ %s · sem ADM R$ %s',
+    usa.length, out.media.rm2, out.media.rm2SemAdm, inccAte || '(INCC indisponível)', out.media.rm2Incc, out.media.rm2SemAdmIncc);
+  usa.forEach(o => Logger.log('  %s · fim %s · %s m² (%s) · custo R$ %s (ADM R$ %s · lote fora R$ %s) · R$/m² %s · sem ADM %s · INCC ×%s', o.nome, o.fim, r2(o.area), o.fonteArea, r2(o.custo), r2(o.adm), r2(o.lote), o.rm2, o.rm2SemAdm, o.fator.toFixed(4)));
+  if (verbose) {
+    Logger.log('Finalizadas por data (as %s primeiras entram): %s', nObras, out.candidatas.join(' · '));
+    usa.forEach(o => { const ld = cus[o.id].loteDesc; if (Object.keys(ld).length) Logger.log('  lote fora em %s: %s', o.nome, JSON.stringify(ld).slice(0, 600)); });
+    if (semArea.length) Logger.log('Finalizadas SEM área (cadastre no app ou no Mais Controle): %s', semArea.join(', '));
+  }
+  return out;
+}
+
+/** Lê uma coleção inteira do Firestore e converte os campos para objetos JS. */
+function lerColecao_(col) {
+  const out = []; let tok = '';
+  do {
+    const r = UrlFetchApp.fetch(FS_ + '/' + col + '?pageSize=300' + (tok ? '&pageToken=' + encodeURIComponent(tok) : ''), { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } });
+    if (r.getResponseCode() !== 200) return out;
+    const j = JSON.parse(r.getContentText() || '{}');
+    (j.documents || []).forEach(d => { const o = fsObj_(d.fields || {}); o._id = d.name.split('/').pop(); out.push(o); });
+    tok = j.nextPageToken || '';
+  } while (tok);
+  return out;
+}
+function fsObj_(f) { const o = {}; Object.keys(f).forEach(k => { o[k] = fsVal_(f[k]); }); return o; }
+function fsVal_(v) {
+  if (!v) return null;
+  if ('stringValue' in v) return v.stringValue; if ('integerValue' in v) return Number(v.integerValue); if ('doubleValue' in v) return v.doubleValue;
+  if ('booleanValue' in v) return v.booleanValue; if ('nullValue' in v) return null; if ('timestampValue' in v) return v.timestampValue;
+  if ('mapValue' in v) return fsObj_(v.mapValue.fields || {}); if ('arrayValue' in v) return (v.arrayValue.values || []).map(fsVal_);
+  return null;
 }
 
 /* ======================= FIRESTORE (REST) ======================= */
