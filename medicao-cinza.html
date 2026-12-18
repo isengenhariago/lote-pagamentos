@@ -11,6 +11,7 @@
   MEDIÇÃO DO CINZA – IS ENGENHARIA · Rev10.1 (07/12/2026)
   Rev13 (18/12/2026): "Pedir nesta semana" calculado pelo gasto real da obra no Mais Controle (cinza_aportes.gasto, Apps Script Rev13); previsão com prazo real (+7%) e colchão de 3% (backtest de 9 obras de investidor 2025–26).
   Rev13.1 (18/12/2026): R$/m² lido de cinza_aportes/_rm2 (só Iago e Emily); exportar abre tela no app com Enviar PDF / Enviar imagem (folha de compartilhar do iPhone; funciona no app salvo na tela de início).
+  Rev13.5 (18/12/2026): etapa 2 (após a venda) = 1 aporte por casa de R$ 5.800 (mediana real de 9 obras de investidor), no lugar dos aportes picados.
   Rev13.4 (18/12/2026): termos das etapas: "Obra e vistoria da Caixa" e "Após a venda: elétrica final e arremates".
   Rev13.3 (18/12/2026): cronograma exportado separa a obra (até a documentação final) dos arremates finais picados, com resumo, faixa no gráfico e linha separadora.
   Rev13.2 (18/12/2026): abre mais rápido: cache local do Firestore (enablePersistence) e um desenho por quadro quando vários dados chegam juntos; textos do colchão (3%) atualizados.
@@ -621,17 +622,30 @@ function aportesTab(id,o){
   ${out?`<div class="card"><h3>Outras entradas na conta <span class="tag">não contam como aporte</span></h3><div class="wrap"><table class="t"><thead><tr><th>Data</th><th class="r">Valor</th><th>Natureza</th><th>Descrição</th></tr></thead><tbody>${out}</tbody></table></div></div>`:''}`;
 }
 // Rev13 · cronograma para o investidor: já aportado, falta, próximos aportes (semana e data), em página para imprimir/salvar em PDF
+// Rev13.5 · depois da vistoria da Caixa a casa fica à venda (1 a 6 meses); na venda e assinatura de cada casa entram a
+// elétrica final e os arremates. Levantamento de 9 obras de investidor 2025–26 (levantarEtapasFinais, 18/12/2026):
+// pago depois da vistoria = mediana R$ 5.800/casa (elétrica final ~R$ 2.500/casa; limpeza, arremates e taxas o resto);
+// vistoria na semana 29 (mediana) e último pagamento na semana 49 (~20 semanas depois).
+const APO_POS_VENDA=5800, APO_POS_VENDA_SEM=20;
 function cronoInvestidor(id,o){
   const a=apoCalc(id,o), p=a.p, hoje=iso(new Date()), T=p.T;
   const falta=Math.max(0,T-a.aportado);
-  const fut=a.calls.filter(c=>c.data>hoje);
-  const semV=a.sem?Math.min(a.sem.valor,falta):0;
-  const resto=Math.max(0,falta-semV), base=fut.reduce((s,c)=>s+c.a,0)||1;
-  let lista=fut.map(c=>({data:c.data,d0:c.d0,final:c.final,a:Math.round(c.a*resto/base/100)*100}));
-  const dr=resto-lista.reduce((s,c)=>s+c.a,0); if(lista.length) lista[lista.length-1].a+=dr;   // fecha no centavo
+  const addD=(s,n)=>{ const d=new Date(s+'T12:00:00'); d.setDate(d.getDate()+n); return iso(d); };
+  const dias=s=>Math.round((new Date(s+'T12:00:00')-new Date(p.ini+'T12:00:00'))/864e5);
+  const fut=a.calls.filter(c=>c.data>hoje), iFut=fut.findIndex(c=>c.final);
+  const docFeito=iFut<0 && a.calls.some(c=>c.final&&c.data<=hoje);           // a previsão já passou da vistoria
+  const posTot=Math.min(falta, p.casas*APO_POS_VENDA);
+  const et1=docFeito?[]:(iFut>=0?fut.slice(0,iFut+1):fut);
+  const semV=docFeito?Math.max(0,falta-posTot):(a.sem?Math.max(0,Math.min(a.sem.valor,falta-posTot)):0);   // passou da vistoria e ainda falta: pedir agora
+  const resto=Math.max(0,falta-posTot-semV), base=et1.reduce((s,c)=>s+c.a,0)||1;
+  let lista=et1.map(c=>({data:c.data,d0:c.d0,final:c.final,a:Math.round(c.a*resto/base/100)*100}));
   lista=lista.filter(c=>c.a>0);
   for(let i=lista.length-1;i>0;i--) if(lista[i].a<1000&&!lista[i].final){ lista[i-1].a+=lista[i].a; lista.splice(i,1); }   // junta sobras pequenas
-  if(semV>0) lista.unshift({data:hoje,d0:Math.round((new Date(hoje+'T12:00:00')-new Date(p.ini+'T12:00:00'))/864e5),agora:true,a:semV});
+  if(semV>0) lista.unshift({data:hoje,d0:dias(hoje),agora:true,a:semV});
+  const fimDoc=lista.length?lista[lista.length-1].data:hoje, dv=addD(fimDoc,APO_POS_VENDA_SEM*7);
+  if(posTot>0){ const n=p.casas, cada=Math.floor(posTot/n/100)*100;
+    for(let k=0;k<n;k++) lista.push({data:dv,d0:dias(dv),posVenda:true,casa:k+1,a:k<n-1?cada:posTot-cada*(n-1)}); }
+  const dr=falta-lista.reduce((s,c)=>s+c.a,0); if(lista.length) lista[lista.length-1].a+=dr;   // centavos no último aporte
   let acc=a.aportado; lista.forEach(c=>{ acc+=c.a; c.acc=acc; c.sem=Math.floor(c.d0/7)+1; });
   return {a,p,T,falta,lista,hoje};
 }
@@ -640,8 +654,8 @@ function exportarCronograma(id){
   const pc=T?a.aportado/T:0, fim=lista.length?lista[lista.length-1].data:hoje;
   // Rev13.4: fase 1 = obra + documentação/vistoria da Caixa (fecha no aporte final da documentação);
   // fase 2 = depois da venda e assinatura na Caixa: elétrica final (~R$ 1.800/casa + R$ 500 do eletricista) e arremates
-  const iF=lista.findIndex(c=>c.final), gros=iF>=0?lista[iF]:null, arr=iF>=0?lista.slice(iF+1):[], vArr=arr.reduce((s,c)=>s+c.a,0);
-  const brlK=v=>'R$ '+(v/1000).toLocaleString('pt-BR',{maximumFractionDigits:v<10000?1:0})+' mil';
+  const iF=lista.findIndex(c=>c.final), gros=iF>=0?lista[iF]:null, arr=lista.filter(c=>c.posVenda), i0=lista.findIndex(c=>c.posVenda), vArr=arr.reduce((s,c)=>s+c.a,0);
+  const mesAno=d=>{ const [y,m]=d.split('-'); return m+'/'+y; };
   // gráfico: aportado real (escuro) e previsto a aportar (azul), acumulado ao longo das semanas
   const W=640,H=200,pad=34; const pts=[{d:p.ini,v:0}]; let acc=0;
   a.aportes.slice().sort((x,y)=>x.data<y.data?-1:1).forEach(x=>{ if(x.data>hoje) return; pts.push({d:x.data,v:acc}); acc+=num(x.valor); pts.push({d:x.data,v:acc}); }); pts.push({d:hoje,v:acc});
@@ -654,9 +668,9 @@ function exportarCronograma(id){
     ${gros&&arr.length?`<rect x="${X(gros.data)}" y="${pad-10}" width="${Math.max(0,X(fim)-X(gros.data))}" height="${H-2*pad+10}" fill="#eef3f8"/><line x1="${X(gros.data)}" y1="${pad-10}" x2="${X(gros.data)}" y2="${H-pad}" stroke="#0071B9" stroke-dasharray="2 3"/><text x="${X(gros.data)-4}" y="${H-pad-6}" font-size="11" fill="#0071B9" text-anchor="end">vistoria Caixa · sem. ${gros.sem}</text><text x="${(X(gros.data)+X(fim))/2}" y="${H-pad-6}" font-size="10" fill="#5a6270" text-anchor="middle">após a venda</text>`:''}
     <polyline points="${prev}" fill="none" stroke="#0071B9" stroke-width="3" stroke-dasharray="7 5"/><polyline points="${real}" fill="none" stroke="#001C37" stroke-width="3"/>
     <text x="${pad}" y="${H-10}" font-size="11" fill="#5a6270">${fmtDate(p.ini)}</text><text x="${W-pad}" y="${H-10}" font-size="11" fill="#5a6270" text-anchor="end">${fmtDate(fim)}</text></svg>`;
-  const linhas=lista.map((c,i)=>(arr.length&&i===iF+1?`<tr class="sep"><td colspan="6">Após a venda · elétrica final e arremates · ${arr.length} aporte(s) pequeno(s), ${brl(vArr)} (${T?(vArr/T*100).toLocaleString('pt-BR',{maximumFractionDigits:0}):0}% do total); as datas acompanham a venda e a assinatura de cada casa na Caixa</td></tr>`:'')+
-    `<tr class="${c.agora?'agora':''}${iF>=0&&i>iF?' arr':''}${c.final?' fim':''}"><td>${i+1}</td><td>${c.agora?'<b>Esta semana</b>':'Semana '+c.sem}</td><td>${fmtDate(c.data)}</td><td class="r">${iF>=0&&i>iF?brl(c.a):'<b>'+brl(c.a)+'</b>'}</td><td class="r">${brl(c.acc)}</td><td>${c.final?'<b>Documentação e vistoria da Caixa</b> · casa pronta para venda':''}</td></tr>`).join('');
-  const resumo=gros?`<div class="fases"><div class="fa g"><div class="l">Obra e vistoria da Caixa</div><div class="v">até a semana ${gros.sem}</div><div class="s">${fmtDate(gros.data)} · ${brl(gros.acc)} aportados (${T?(gros.acc/T*100).toLocaleString('pt-BR',{maximumFractionDigits:0}):0}% do total)</div></div>${arr.length?`<div class="fa"><div class="l">Após a venda: elétrica final e arremates</div><div class="v">${brlK(vArr)} picados</div><div class="s">${arr.length} aporte(s) pequeno(s), previsão até ${fmtDate(fim)}; acompanham a venda de cada casa</div></div>`:''}</div>`:'';
+  const linhas=lista.map((c,i)=>(arr.length&&i===i0?`<tr class="sep"><td colspan="6">Após a venda · elétrica final e arremates · 1 aporte por casa, ${brl(vArr)} (${T?(vArr/T*100).toLocaleString('pt-BR',{maximumFractionDigits:0}):0}% do total), quando cada casa for vendida e assinada na Caixa</td></tr>`:'')+
+    `<tr class="${c.agora?'agora':''}${c.posVenda?' arr':''}${c.final?' fim':''}"><td>${i+1}</td><td>${c.agora?'<b>Esta semana</b>':c.posVenda?'Casa '+c.casa:'Semana '+c.sem}</td><td>${c.posVenda?'na venda · prev. até '+mesAno(c.data):fmtDate(c.data)}</td><td class="r">${c.posVenda?brl(c.a):'<b>'+brl(c.a)+'</b>'}</td><td class="r">${brl(c.acc)}</td><td>${c.final?'<b>Documentação e vistoria da Caixa</b> · casa pronta para venda':''}</td></tr>`).join('');
+  const resumo=(gros||arr.length)?`<div class="fases">${gros?`<div class="fa g"><div class="l">Obra e vistoria da Caixa</div><div class="v">até a semana ${gros.sem}</div><div class="s">${fmtDate(gros.data)} · ${brl(gros.acc)} aportados (${T?(gros.acc/T*100).toLocaleString('pt-BR',{maximumFractionDigits:0}):0}% do total)</div></div>`:''}${arr.length?`<div class="fa"><div class="l">Após a venda: elétrica final e arremates</div><div class="v">${brl(arr[0].a)} por casa</div><div class="s">1 aporte na venda e assinatura de cada casa na Caixa · previsão até ${mesAno(fim)}</div></div>`:''}</div>`:'';
   const feitos=a.aportes.filter(x=>!x.retirada).map(x=>`<tr><td>${fmtDate(x.data)}</td><td class="r">${brl(num(x.valor),2)}</td></tr>`).join('');
   const nomeInv=a.inv||'investidor';
   const html=`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cronograma de aportes · ${esc(tituloObra(o))}</title>
@@ -672,12 +686,12 @@ tr.sep td{background:#f3f5f8;color:var(--cinza);font-size:12px;font-weight:600;p
 footer{font-size:11px;color:var(--cinza);margin-top:18px;border-top:1px solid #e3e8ee;padding-top:8px}@media print{.acoes{display:none}.pg{padding:0}}@media(max-width:520px){.kp,.fases{grid-template-columns:1fr}}.cap .pg{width:760px;max-width:none}.cap .kp{grid-template-columns:repeat(3,1fr)!important}.cap .fases{grid-template-columns:1.2fr 1fr!important}</style></head><body><div class="pg">
 <header><h1>Cronograma de aportes</h1><p>${esc(tituloObra(o))} · ${esc(nomeInv)} · ${p.casas} casa(s) · posição em ${fmtDate(hoje)}</p></header>
 <div class="kp"><div class="k"><div class="l">Investimento previsto na obra</div><div class="v">${brl(T)}</div></div><div class="k"><div class="l">Já aportado</div><div class="v">${brl(a.aportado)}</div></div><div class="k"><div class="l">Falta aportar</div><div class="v">${brl(falta)}</div></div></div>
-<div class="bar"><i style="width:${Math.min(100,pc*100).toFixed(1)}%"></i></div><div class="leg" style="justify-content:space-between"><span>${(pc*100).toLocaleString('pt-BR',{maximumFractionDigits:0})}% aportado</span><span>${lista.length} aporte(s) previsto(s) até ${fmtDate(fim)}</span></div>
+<div class="bar"><i style="width:${Math.min(100,pc*100).toFixed(1)}%"></i></div><div class="leg" style="justify-content:space-between"><span>${(pc*100).toLocaleString('pt-BR',{maximumFractionDigits:0})}% aportado</span><span>${lista.length-arr.length} aporte(s) até ${gros?fmtDate(gros.data):fmtDate(fim)}${arr.length?` + ${arr.length} na venda das casas`:''}</span></div>
 ${resumo}
 <h2>Evolução dos aportes</h2>${svg}<div class="leg"><span><i style="background:#001C37"></i>Aportado</span><span><i style="background:#0071B9"></i>Previsto</span></div>
 <h2>Próximos aportes</h2>${lista.length?`<table><thead><tr><th>#</th><th>Semana da obra</th><th>Data</th><th class="r">Valor</th><th class="r">Total acumulado</th><th></th></tr></thead><tbody>${linhas}</tbody></table>`:'<p>Nenhum aporte pendente: a obra está totalmente aportada.</p>'}
 ${feitos?`<h2>Aportes já recebidos</h2><table><thead><tr><th>Data</th><th class="r">Valor</th></tr></thead><tbody>${feitos}</tbody><tfoot><tr><td><b>Total</b></td><td class="r"><b>${brl(a.aportado,2)}</b></td></tr></tfoot></table>`:''}
-<p class="nota">Valores e datas são uma previsão pelo ritmo real das obras da IS e são ajustados toda semana conforme o andamento da obra. A IS confirma cada aporte antes da data. A obra é feita em duas etapas. Etapa 1: obra bruta até a pintura e, na documentação da Caixa, ligação provisória de energia, louças e acabamentos para a vistoria, com ISS, averbação, CND e habite-se; ela termina no aporte marcado como documentação e vistoria da Caixa, e a casa fica pronta para venda. Etapa 2: quando cada casa é vendida e assinada na Caixa, entram a elétrica final e os arremates de entrega, em aportes pequenos. O prazo de venda costuma ser de 1 a 6 meses e os prazos da Caixa e da Prefeitura podem variar, por isso as datas da etapa 2 são estimativas.</p>
+<p class="nota">Valores e datas são uma previsão pelo ritmo real das obras da IS e são ajustados toda semana conforme o andamento da obra. A IS confirma cada aporte antes da data. A obra é feita em duas etapas. Etapa 1: obra bruta até a pintura e, na documentação da Caixa, ligação provisória de energia, louças e acabamentos para a vistoria, com ISS, averbação, CND e habite-se; ela termina no aporte marcado como documentação e vistoria da Caixa, e a casa fica pronta para venda. Etapa 2: quando cada casa é vendida e assinada na Caixa, entram a elétrica final (fiação e acabamento elétrico) e a limpeza e os arremates de entrega, em um aporte por casa, calculado pelo gasto real dessa etapa nas obras recentes da IS. O prazo de venda costuma ser de 1 a 6 meses e os prazos da Caixa e da Prefeitura podem variar, por isso a data da etapa 2 é uma estimativa.</p>
 <footer>IS Engenharia · Responsável técnico: Eng. Civil Iago Felipe Tomaz Serbeto · CREA 1017361932D-GO</footer></div></body></html>`;
   abrirExport(html, 'Cronograma de aportes - '+(o.nomeCurto||tituloObra(o)).replace(/[\\/:*?"<>|]/g,'').trim());
 }

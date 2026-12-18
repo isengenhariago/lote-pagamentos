@@ -1,5 +1,6 @@
 /**
  * Mais Controle → Medição do Cinza (IS Engenharia)
+ * Rev13.4 · 18/12/2026 (levantarEtapasFinais: quanto e quando se paga depois da vistoria da Caixa; só leitura)
  * Rev13.1 · 18/12/2026 (R$/m² gravado em cinza_aportes/_rm2, que os engenheiros não leem; apaga o antigo cinza_config/rm2)
  * Rev13 · 18/12/2026 (gasto total pago de cada obra em cinza_aportes.gasto: o app calcula o aporte da semana pelo gasto real; demarcação/ART do lote contam como obra)
  * Rev12.3 · 18/12/2026 (R$/m²: obras de referência escolhidas em RM2_REF, pagamentos desde 11/2025; obras da IS/Iago entram no R$/m²)
@@ -626,6 +627,86 @@ function exportarCurvas() {
   const lista = Object.keys(ob).map(k => ob[k]).filter(o => Object.keys(o.dias).length);
   const f = pasta_().createFile('Curvas das obras ' + Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd') + '.json', JSON.stringify({ em: Date.now(), colunasDias: ['obra', 'taxaAdm', 'lote', 'maoDeObra'], colunasAportes: ['aporte', 'retirada', 'outras'], obras: lista }), MimeType.PLAIN_TEXT);
   Logger.log('%s obras exportadas (%s finalizadas). Arquivo: %s', lista.length, lista.filter(o => RM2_FIM_RE.test(norm_(o.status))).length, f.getUrl());
+}
+
+/** Rev13.4 · Levantamento das etapas finais (pedido do Iago em 18/12/2026), só leitura: não grava nada no app.
+ *  Etapa 1 = obra bruta até a pintura + documentação da Caixa (gato de energia, louças e acabamentos para a vistoria).
+ *  Etapa 2 = depois da vistoria/venda: elétrica final (~R$ 1.800/casa + R$ 500 do eletricista) e arremates.
+ *  Para cada obra finalizada recente: datas do gato, da 1ª vistoria e do último pagamento (semanas desde o início
+ *  real = 3% do custo pago), quanto foi pago depois da vistoria (total e por casa) e por tipo. Lista as linhas no Drive. */
+const ETAPA_RE_ = {
+  gato: /(^|[^a-z])gato([^a-z]|$)|provisori/,
+  vistoria: /vistoria/,
+  doc: /habite|averba|(^|[^a-z])cnd([^a-z]|$)|(^|[^a-z])iss([^a-z]|$)|cartorio|alvara|certidao|(^|[^a-z])cno([^a-z]|$)|(^|[^a-z])inss([^a-z]|$)|baixa de obra|engenharia caixa|taxa caixa/,
+  eletrica: /eletric|fiacao|(^|[^a-z])fio([^a-z]|$)|(^|[^a-z])fios([^a-z]|$)|cabo|disjunt|tomada|interruptor|luminari|lampada|quadro de (luz|distrib)|padrao de energia|(^|[^a-z])padrao([^a-z]|$)|medidor|equatorial|enel/,
+  louca: /louca|vaso|bacia|torneira|lavatorio|tanque|chuveiro|(^|[^a-z])metais|espelho|ducha|cuba|sifao|engate/,
+  acab: /arremate|acabament|limpeza final|limpeza da obra|retoque|silicone|rejunte|soleira|porta|fechadura|vidro|box|bancada|granito|pintura final|textura/
+};
+const ETAPA_CASAS_ = { 'LANA 7': 3, 'OSCAR 2': 3 };   // correções informadas pelo Iago
+function levantarEtapasFinais() {
+  const csvL = csvSalvo_(T_LANC), csvO = csvSalvo_(T_OBRAS);
+  if (!csvL || !csvO) { Logger.log('Lançamentos ou obras ainda não baixados: rode reprocessar() antes.'); return; }
+  const hoje = isoBrt_(Date.now());
+  const O = lerCsv_(csvO), ho = O.cabN, io = mapaObras_(ho);
+  const iSt = achar_(ho, [/^status obra$/, /status|situacao/]), iTp = achar_(ho, [/^tipo obra$/]), iAr = achar_(ho, [/^area total$/, /^area/]);
+  const ob = {};
+  O.linhas.forEach(r => { const id = String(r[io.id] || '').trim(); if (!id) return;
+    ob[id] = { id, nome: String(r[io.nome] || '').trim(), status: iSt >= 0 ? String(r[iSt] || '') : '', tipo: iTp >= 0 ? String(r[iTp] || '') : '', areaMc: iAr >= 0 ? numero_(r[iAr]) : 0, ls: [] }; });
+  lerColecao_('cinza_obras').forEach(o => { const mc = String(o.mcObra || '').replace(/^obra-/, ''); if (ob[mc]) ob[mc].casasApp = (o.casas || []).length; });
+  const L = lerCsv_(csvL), M = mapaLanc_(L.cabN), cel = (r, k) => (M[k] >= 0 ? String(r[M[k]] == null ? '' : r[M[k]]).trim() : '');
+  L.linhas.forEach(r => {
+    const o = ob[cel(r, 'obraId')]; if (!o) return;
+    const vp = Math.abs(numero_(cel(r, 'vparc'))), vt = Math.abs(numero_(cel(r, 'total'))), v = vp > 0 ? vp : vt; if (!v) return;
+    const data = dataIso_(cel(r, 'venc')) || dataIso_(cel(r, 'comp')) || dataIso_(cel(r, 'dlanc')); if (!data || data > hoje) return;
+    const desc = cel(r, 'desc'), d = norm_(desc), cat = norm_(cel(r, 'cat')), forn = cel(r, 'pagoA');
+    if ((RM2_LOTE_RE.test(d) || RM2_LOTE_RE.test(cat)) && !RM2_LOTE_OBRA_RE.test(d)) return;   // compra do lote fora
+    if (ADM_RE.test(d)) return;                                                              // taxa ADM fora
+    const txt = d + ' ' + norm_(forn) + ' ' + cat;
+    const tipo = ['gato', 'vistoria', 'doc', 'eletrica', 'louca', 'acab'].find(k => ETAPA_RE_[k].test(txt)) || 'outros';
+    o.ls.push({ data, v, desc, forn, cat: cel(r, 'cat'), tipo });
+  });
+  const sel = Object.keys(ob).map(k => ob[k]).filter(o => {
+    if (!o.ls.length || RM2_FORA_RE.test(norm_(o.nome))) return false;
+    const fim = RM2_FIM_RE.test(norm_(o.status)) || RM2_REF_PADRAO.split(';').some(x => norm_(o.nome).indexOf(norm_(x)) >= 0);
+    const ult = o.ls.reduce((m, x) => x.data > m ? x.data : m, '');
+    return fim && ult >= '2025-06-01';
+  });
+  const brl = x => 'R$ ' + Math.round(x).toLocaleString('pt-BR'), sem = (a, b) => (Math.round((new Date(b) - new Date(a)) / 864e5 / 7 * 10) / 10);
+  const linhas = [['obra', 'casas', 'etapa', 'tipo', 'data', 'semana', 'valor', 'descricao', 'fornecedor', 'categoria'].join(';')];
+  const res = [];
+  Logger.log('Levantamento das etapas finais · %s obras finalizadas (pagamentos desde 06/2025, sem lote e sem taxa ADM)', sel.length);
+  sel.forEach(o => {
+    o.ls.sort((a, b) => a.data < b.data ? -1 : 1);
+    const tot = o.ls.reduce((s, x) => s + x.v, 0); let c = 0, ini = o.ls[0].data;
+    for (const x of o.ls) { c += x.v; if (c >= 0.03 * tot) { ini = x.data; break; } }
+    const casasNome = Object.keys(ETAPA_CASAS_).find(k => norm_(o.nome).indexOf(norm_(k)) >= 0);
+    const casas = casasNome ? ETAPA_CASAS_[casasNome] : (o.casasApp || Math.max(1, Math.round((o.areaMc || 140) / 70)));
+    const gato = o.ls.find(x => x.tipo === 'gato'), vist = o.ls.find(x => x.tipo === 'vistoria'), ult = o.ls[o.ls.length - 1].data;
+    const corte = vist ? vist.data : null;
+    const pos = corte ? o.ls.filter(x => x.data > corte) : [];
+    const vPos = pos.reduce((s, x) => s + x.v, 0), porTipo = {};
+    pos.forEach(x => porTipo[x.tipo] = (porTipo[x.tipo] || 0) + x.v);
+    const eleTot = o.ls.filter(x => x.tipo === 'eletrica').reduce((s, x) => s + x.v, 0);
+    const r = { nome: o.nome, casas, tot, ini, gato: gato && gato.data, vist: corte, ult, vPos, porCasa: vPos / casas, eletPos: (porTipo.eletrica || 0) / casas, semVist: corte ? sem(ini, corte) : null, semUlt: sem(ini, ult) };
+    res.push(r);
+    Logger.log('%s · %s casa(s) · custo %s · início real %s', o.nome, casas, brl(tot), ini);
+    Logger.log('   gato: %s · 1ª vistoria: %s · último pagamento: %s (semana %s)', gato ? gato.data + ' (semana ' + sem(ini, gato.data) + ')' : 'não achado',
+      corte ? corte + ' (semana ' + r.semVist + ')' : 'não achada', ult, r.semUlt);
+    if (corte) Logger.log('   depois da vistoria: %s (%s do custo) = %s/casa · %s pagamentos · por tipo: %s', brl(vPos), (vPos / tot * 100).toFixed(1) + '%', brl(vPos / casas), pos.length,
+      Object.keys(porTipo).map(k => k + ' ' + brl(porTipo[k])).join(', '));
+    Logger.log('   elétrica na obra toda: %s (%s/casa)', brl(eleTot), brl(eleTot / casas));
+    o.ls.forEach(x => { if (x.tipo === 'outros' && !(corte && x.data > corte)) return;
+      linhas.push([o.nome, casas, corte && x.data > corte ? '2 depois da vistoria' : '1 obra e documentação', x.tipo, x.data, sem(ini, x.data), String(Math.round(x.v * 100) / 100).replace('.', ','),
+        x.desc.replace(/;/g, ','), x.forn.replace(/;/g, ','), x.cat.replace(/;/g, ',')].join(';')); });
+  });
+  const comV = res.filter(r => r.vist);
+  if (comV.length) {
+    const med = a => { const b = a.slice().sort((x, y) => x - y), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+    Logger.log('RESUMO (%s obras com vistoria achada): depois da vistoria, mediana %s/casa (%s do custo) · elétrica depois da vistoria mediana %s/casa · vistoria na semana %s (mediana) · último pagamento na semana %s (mediana)',
+      comV.length, brl(med(comV.map(r => r.porCasa))), (med(comV.map(r => r.vPos / r.tot)) * 100).toFixed(1) + '%', brl(med(comV.map(r => r.eletPos))), med(comV.map(r => r.semVist)), med(comV.map(r => r.semUlt)));
+  } else Logger.log('Nenhuma obra com "vistoria" na descrição: me mande o arquivo do Drive para eu achar o termo usado.');
+  const f = pasta_().createFile('Etapas finais das obras ' + Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd') + '.csv', '\uFEFF' + linhas.join('\n'), MimeType.CSV);
+  Logger.log('Linhas classificadas (gato, vistoria, documentação, elétrica, louças, acabamentos e tudo depois da vistoria): %s', f.getUrl());
 }
 
 /** Lê uma coleção inteira do Firestore e converte os campos para objetos JS. */
