@@ -237,3 +237,4 @@ O alerta **nunca trava** o fluxo: ele só avisa para conferir.
 - **Não tocar** no `index.html` (página de lote) nem em coleções que não sejam `cinza_*`.
 - Antes de subir: testar em modo demo (apagar o `projectId` numa cópia local), rodar `node --check` no script e conferir no celular (o uso principal é em campo).
 - Versionar no cabeçalho do HTML: `Rev06`, `Rev07`… com a data.
+- **Rev13.1 (18/12/2026):** R$/m² sai de `cinza_config/rm2` (lido pelos engenheiros) e vai para `cinza_aportes/_rm2` (só Iago e Emily); o script apaga o doc antigo. Exportar para o investidor abre tela dentro do app (funciona no iPhone salvo na tela de início): gera PDF A4 e imagem PNG (html2canvas + jsPDF) e envia pela folha de compartilhar (`navigator.share`), com download como alternativa. Semanas contam a partir do "Início da obra (gabarito)".

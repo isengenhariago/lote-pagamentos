@@ -10,7 +10,7 @@
 <!--
   MEDIÇÃO DO CINZA – IS ENGENHARIA · Rev10.1 (07/12/2026)
   Rev13 (18/12/2026): "Pedir nesta semana" calculado pelo gasto real da obra no Mais Controle (cinza_aportes.gasto, Apps Script Rev13); previsão com prazo real (+7%) e colchão de 3% (backtest de 9 obras de investidor 2025–26).
-  Rev12 (18/12/2026): R$/m² padrão dos aportes = média real das últimas obras MCMV finalizadas no Mais Controle (cinza_config/rm2, Apps Script Rev12), sem taxa ADM, com opção de corrigir pelo INCC.
+  Rev12 (18/12/2026): R$/m² padrão dos aportes = média real das últimas obras MCMV finalizadas no Mais Controle (cinza_aportes/_rm2, Apps Script Rev13.1), sem taxa ADM, com opção de corrigir pelo INCC.
   Rev11.6 (17/12/2026): Emily (is.engenhariago@gmail.com) vê as abas Taxa ADM e Aportes.
   Rev11.5 (17/12/2026): Estorno com "aporte"/"retirada" na descrição = retirada da conta da obra: abate do aportado (Iago).
   Rev11.4 (17/12/2026): aba Aportes avisa aportes sem obra no Mais Controle (cinza_aportes/_semobra, gravado pelo Apps Script Rev11.4).
@@ -292,7 +292,7 @@ let ADMCFG = {admCasa:17000, porObra:{}};   // cinza_adm/_config
 let APO = {};      // cinza_aportes: recebimentos do Mais Controle por obra (mesmo id do cinza_mc)
 let APOCFG = {porObra:{}};   // cinza_aportes/_config: dados do cronograma por obra
 let APOMAN = {};   // cinza_aportes/_manual: planilha de Recebimentos importada por obra
-let RM2AUTO = null; // cinza_config/rm2: R$/m² real das últimas obras finalizadas (Apps Script Rev12)
+let RM2AUTO = null; // cinza_aportes/_rm2: R$/m² real das últimas obras finalizadas (Apps Script Rev12)
 let APOSEM = null; // cinza_aportes/_semobra: aportes recebidos sem obra vinculada no Mais Controle
 let LISTA_ABA = 'med';   // aba da página principal: med | adm | apo
 const canAdm = () => DEMO || (!!user && ADM_VIEW.includes(user.email));   // cinza_mc: pagamentos do Mais Controle por obra (gravados pelo script do Apps Script)
@@ -656,7 +656,7 @@ function exportarCronograma(id){
 h2{font-size:16px;margin:22px 0 8px}table{width:100%;border-collapse:collapse;font-size:14px}th{background:var(--navy);color:#fff;text-align:left;padding:7px 8px;font-weight:600}td{padding:7px 8px;border-bottom:1px solid #e3e8ee}.r{text-align:right;white-space:nowrap}tr.agora td{background:#e6f1fa}
 .leg{font-size:12px;color:var(--cinza);display:flex;gap:16px;margin-top:4px}.leg i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:4px}
 .nota{font-size:12px;color:var(--cinza);margin-top:14px;line-height:1.5}.acoes{text-align:center;margin:18px 0}.acoes button{background:var(--azul);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:15px;cursor:pointer}
-footer{font-size:11px;color:var(--cinza);margin-top:18px;border-top:1px solid #e3e8ee;padding-top:8px}@media print{.acoes{display:none}.pg{padding:0}}@media(max-width:520px){.kp{grid-template-columns:1fr}}</style></head><body><div class="pg">
+footer{font-size:11px;color:var(--cinza);margin-top:18px;border-top:1px solid #e3e8ee;padding-top:8px}@media print{.acoes{display:none}.pg{padding:0}}@media(max-width:520px){.kp{grid-template-columns:1fr}}.cap .pg{width:760px;max-width:none}.cap .kp{grid-template-columns:repeat(3,1fr)!important}</style></head><body><div class="pg">
 <header><h1>Cronograma de aportes</h1><p>${esc(tituloObra(o))} · ${esc(nomeInv)} · ${p.casas} casa(s) · posição em ${fmtDate(hoje)}</p></header>
 <div class="kp"><div class="k"><div class="l">Investimento previsto na obra</div><div class="v">${brl(T)}</div></div><div class="k"><div class="l">Já aportado</div><div class="v">${brl(a.aportado)}</div></div><div class="k"><div class="l">Falta aportar</div><div class="v">${brl(falta)}</div></div></div>
 <div class="bar"><i style="width:${Math.min(100,pc*100).toFixed(1)}%"></i></div><div class="leg" style="justify-content:space-between"><span>${(pc*100).toLocaleString('pt-BR',{maximumFractionDigits:0})}% aportado</span><span>${lista.length} aporte(s) previsto(s) até ${fmtDate(fim)}</span></div>
@@ -664,9 +664,41 @@ footer{font-size:11px;color:var(--cinza);margin-top:18px;border-top:1px solid #e
 <h2>Próximos aportes</h2>${lista.length?`<table><thead><tr><th>#</th><th>Semana da obra</th><th>Data</th><th class="r">Valor</th><th class="r">Total acumulado</th><th></th></tr></thead><tbody>${linhas}</tbody></table>`:'<p>Nenhum aporte pendente: a obra está totalmente aportada.</p>'}
 ${feitos?`<h2>Aportes já recebidos</h2><table><thead><tr><th>Data</th><th class="r">Valor</th></tr></thead><tbody>${feitos}</tbody><tfoot><tr><td><b>Total</b></td><td class="r"><b>${brl(a.aportado,2)}</b></td></tr></tfoot></table>`:''}
 <p class="nota">Valores e datas são uma previsão pelo ritmo real das obras da IS e são ajustados toda semana conforme o andamento da obra. A IS confirma cada aporte antes da data. O aporte marcado como documentação final cobre ISS, averbação, CND e habite-se; os aportes seguintes fecham elétrica, louças e acabamentos.</p>
-<div class="acoes"><button onclick="window.print()">Salvar em PDF / imprimir</button></div>
 <footer>IS Engenharia · Responsável técnico: Eng. Civil Iago Felipe Tomaz Serbeto · CREA 1017361932D-GO</footer></div></body></html>`;
-  const w=window.open('','_blank'); if(!w){ toast('Libere pop-ups para exportar'); return; } w.document.open(); w.document.write(html); w.document.close();
+  abrirExport(html, 'Cronograma de aportes - '+(o.nomeCurto||tituloObra(o)).replace(/[\\/:*?"<>|]/g,'').trim());
+}
+// Mostra o cronograma dentro do app (no iPhone, o app salvo na tela de início não abre janelas nem imprime)
+// e gera PDF e imagem para enviar pelo compartilhar do celular (WhatsApp, e-mail…) ou baixar no computador.
+function carregarJs(src){ return new Promise((ok,erro)=>{ if(document.querySelector('script[src="'+src+'"]')) return ok(); const s=document.createElement('script'); s.src=src; s.onload=ok; s.onerror=()=>erro(new Error('não carregou '+src)); document.head.appendChild(s); }); }
+async function abrirExport(html, nome){
+  const ov=document.createElement('div'); ov.id='cxOv';
+  ov.style.cssText='position:fixed;inset:0;z-index:9999;background:#fff;display:flex;flex-direction:column';
+  ov.innerHTML=`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 12px;padding-top:calc(10px + env(safe-area-inset-top));background:#001C37">
+    <button class="btn ghost" id="cxFecha" style="background:#fff">‹ Voltar</button><span id="cxSt" style="color:#fff;font-size:13px;flex:1">Preparando PDF e imagem…</span>
+    <button class="btn blue" id="cxPdf" disabled>Enviar PDF</button><button class="btn blue" id="cxImg" disabled>Enviar imagem</button></div>
+    <iframe id="cxFr" style="flex:1;border:0;width:100%" title="Cronograma de aportes"></iframe>`;
+  document.body.appendChild(ov);
+  const fr=ov.querySelector('#cxFr'), st=ov.querySelector('#cxSt'); fr.srcdoc=html;
+  ov.querySelector('#cxFecha').onclick=()=>ov.remove();
+  let pdf=null, png=null;
+  const enviar=async f=>{ if(!f) return;
+    try{ if(navigator.canShare&&navigator.canShare({files:[f]})){ await navigator.share({files:[f], title:nome}); return; } }catch(e){ if(e&&e.name==='AbortError') return; }
+    const u=URL.createObjectURL(f), a=document.createElement('a'); a.href=u; a.download=f.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),30000); };
+  ov.querySelector('#cxPdf').onclick=()=>enviar(pdf);
+  ov.querySelector('#cxImg').onclick=()=>enviar(png);
+  try{
+    await new Promise(r=>{ if(fr.contentDocument&&fr.contentDocument.readyState==='complete'&&fr.contentDocument.querySelector('.pg')) r(); else fr.onload=()=>r(); });
+    await Promise.all([carregarJs('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js'), carregarJs('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js')]);
+    const alvo=fr.contentDocument.querySelector('.pg'); fr.contentDocument.documentElement.classList.add('cap');   // captura sempre na largura de computador
+    const cv=await html2canvas(alvo,{scale:2,backgroundColor:'#ffffff',windowWidth:800,width:alvo.scrollWidth,height:alvo.scrollHeight});
+    fr.contentDocument.documentElement.classList.remove('cap');
+    const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
+    png=new File([blob], nome+'.png', {type:'image/png'});
+    const {jsPDF}=window.jspdf, doc=new jsPDF({unit:'mm',format:'a4'}), mw=190, ph=277, ih=cv.height*mw/cv.width, url=cv.toDataURL('image/jpeg',0.92);
+    let y=0; while(y<ih){ if(y>0) doc.addPage(); doc.addImage(url,'JPEG',10,10-y,mw,ih); y+=ph; }
+    pdf=new File([doc.output('blob')], nome+'.pdf', {type:'application/pdf'});
+    ov.querySelector('#cxPdf').disabled=false; ov.querySelector('#cxImg').disabled=false; st.textContent='Pronto: envie em PDF ou imagem';
+  }catch(e){ st.textContent='Não consegui gerar o arquivo ('+(e.message||e)+'). Tire um print da tela.'; }
 }
 async function importarRecebimentos(id,file){
   try{
@@ -1315,9 +1347,9 @@ function startRealtime(){
       try{ ADM[d.id]={obra:x.obra||d.id,rows:JSON.parse(x.rows||'[]'),syncedAt:Number(x.syncedAt)||0,dataRef:x.dataRef||''}; }catch(e){} });
     const ae=document.activeElement; if((ae&&ae.tagName==='INPUT'&&ae.type!=='checkbox'&&ae.type!=='file')||IMPORT) return; render();
   }, e=>console.warn('cinza_adm', e.code)));
-  if(canAdm()) unsub.push(db.collection('cinza_config').doc('rm2').onSnapshot(d=>{ try{ RM2AUTO=d.exists?JSON.parse(d.data().json||'null'):null; }catch(e){ RM2AUTO=null; } render(); }, e=>console.warn('rm2', e.code)));
   if(canAdm()) unsub.push(db.collection('cinza_aportes').onSnapshot(s=>{
-    APO={}; APOMAN={}; APOSEM=null; s.forEach(d=>{ const x=d.data();
+    APO={}; APOMAN={}; APOSEM=null; RM2AUTO=null; s.forEach(d=>{ const x=d.data();
+      if(d.id==='_rm2'){ try{ RM2AUTO=JSON.parse(x.json||'null'); }catch(e){} return; }
       if(d.id==='_semobra'){ try{ APOSEM={rows:JSON.parse(x.rows||'[]'), syncedAt:Number(x.syncedAt)||0, dataRef:x.dataRef||''}; }catch(e){} return; }
       if(d.id==='_config'){ APOCFG={porObra:{},...x}; return; }
       if(d.id==='_manual'){ Object.entries(x).forEach(([k,v])=>{ try{ APOMAN[k]={rows:JSON.parse(v.rows||'[]'), em:num(v.em), arquivo:v.arquivo||''}; }catch(e){} }); return; }
