@@ -2,6 +2,8 @@
 
 **Rev11 (17/12/2026):** também baixa a tabela `recebimentos` e grava em `cinza_aportes` (um documento por obra, mesmo id do `cinza_mc`).
 
+**Rev13:** grava o gasto total pago de cada obra em `cinza_aportes` (o app calcula o aporte da semana). Referência do R$/m² em `RM2_REF` (padrão: Lana 6, Abadia 2 e 3, Lana 7, Gomes 4).
+
 **Rev12:** calcula o R$/m² real das últimas obras MCMV finalizadas (`rm2()`; grava `cinza_config/rm2` e publica pelo `doGet` para o cronograma). Precisa implantar como App da Web uma vez.
 
 **Rev11.6:** `listarParaConferir` também lista "4. Entrada alta sem ser aporte" (R$ 5 mil ou mais na obra, natureza diferente de aporte; `ENTRADA_ALTA`).

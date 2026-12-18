@@ -1,5 +1,6 @@
 /**
  * Mais Controle → Medição do Cinza (IS Engenharia)
+ * Rev13 · 18/12/2026 (gasto total pago de cada obra em cinza_aportes.gasto: o app calcula o aporte da semana pelo gasto real; demarcação/ART do lote contam como obra)
  * Rev12.3 · 18/12/2026 (R$/m²: obras de referência escolhidas em RM2_REF, pagamentos desde 11/2025; obras da IS/Iago entram no R$/m²)
  * Rev12.2 · 18/12/2026 (INCC pelo intervalo de datas: a API do BCB limita "últimos" a 20; limpeza/terraplenagem do lote conta como obra)
  * Rev12.1 · 18/12/2026 (exportarCurvas: gasto e aportes diários de cada obra, para recalibrar o ritmo do cronograma)
@@ -385,7 +386,7 @@ function processar_(dataRef, lidoEm) {
   const cel = (r, k) => (M[k] >= 0 ? String(r[M[k]] == null ? '' : r[M[k]]).trim() : '');
   const porObra = {};
   let lidas = 0, aceitas = 0, futuras = 0;
-  const admPorObra = {};
+  const admPorObra = {}, gastoObra = {};
   let admLinhas = 0;
   L.linhas.forEach(r => {
     lidas++;
@@ -397,6 +398,8 @@ function processar_(dataRef, lidoEm) {
     const vp = Math.abs(numero_(cel(r, 'vparc'))), vt = Math.abs(numero_(cel(r, 'total')));
     const valor = Math.round((vp > 0 ? vp : vt) * 100) / 100;
     if (!data || !valor) return;
+    if (data <= hoje) { const dn = norm_(cel(r, 'desc')), cn = norm_(cel(r, 'cat'));   // gasto total pago (para o aporte da semana), sem a compra do lote
+      if (!((RM2_LOTE_RE.test(dn) || RM2_LOTE_RE.test(cn)) && !RM2_LOTE_OBRA_RE.test(dn))) gastoObra[ob] = Math.round(((gastoObra[ob] || 0) + valor) * 100) / 100; }
     const parc = cel(r, 'parc');
     const id = (cel(r, 'id') || [data, valor, cel(r, 'desc')].join('|')) + (parc ? '-' + parc : '');
     const row = { id, data, valor, pagoA: cel(r, 'pagoA'), desc: cel(r, 'desc'), cat: cel(r, 'cat'), ix, parc };
@@ -470,10 +473,11 @@ function processar_(dataRef, lidoEm) {
         (porObraR[ob] = porObraR[ob] || []).push({ id: (c(r, 'id') || [data, valor, desc].join('|')) + (parc ? '-' + parc : ''), data, valor, desc, cliente: c(r, 'cliente'), cat: c(r, 'cat') });
         recLinhas++; if (ehAporte_(c(r, 'cat'), desc)) recApo++;
       });
-      Object.keys(porObraR).forEach(ob => {
-        const rows = porObraR[ob].sort((a, b) => a.data < b.data ? -1 : 1), docId = docIdDe(ob);
+      Object.keys(Object.assign({}, gastoObra, porObraR)).forEach(ob => {
+        const rows = (porObraR[ob] || []).sort((a, b) => a.data < b.data ? -1 : 1), docId = docIdDe(ob);
         idsApo[docId] = 1;
         writes.push(docWrite_(docId, { obra: { stringValue: nomeDe(ob) }, obraId: { stringValue: ob }, rows: { stringValue: JSON.stringify(rows) },
+          gasto: { doubleValue: gastoObra[ob] || 0 }, gastoAte: { stringValue: hoje },
           syncedAt: { integerValue: String(lidoEm) }, dataRef: { stringValue: dataRef } }, COLECAO_APO));
       });
       listarDocs_(COLECAO_APO).forEach(n => { const id = n.split('/').pop(); if (id[0] !== '_' && !idsApo[id]) writes.push({ delete: n }); });
@@ -504,7 +508,7 @@ const RM2_FORA_RE = /at home|atena|apolo|jacaranda|(^|[^a-z])cper([^a-z]|$)/;   
 const RM2_REF_PADRAO = 'LANA 6;ABADIA 2;ABADIA 3;LANA 7;GOMES 4';   // referência escolhida pelo Iago em 18/12/2026 (propriedade RM2_REF substitui)
 const RM2_DESDE = '2025-11-01';                                // só obras com pagamento a partir desta data
 const RM2_LOTE_RE = /terreno|(^|[^a-z])lote([^a-z]|$)/;       // compra do lote/terreno: não é custo da obra (taxas lançadas na obra entram)
-const RM2_LOTE_OBRA_RE = /limpeza|capina|roçagem|rocagem|terraplen|aterro|muro/;   // serviço no lote é custo da obra
+const RM2_LOTE_OBRA_RE = /limpeza|capina|rocagem|terraplen|aterro|muro|demarca|topograf|(^|[^a-z])art([^a-z]|$)/;   // serviço no lote é custo da obra
 const RM2_FIM_RE = /finaliz|conclu|encerr|entreg/;            // status_obra que conta como finalizada
 const INCC_SERIE = 192;                                       // INCC (FGV) mensal, série SGS do Banco Central
 
