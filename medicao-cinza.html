@@ -501,13 +501,15 @@ const APO_RM2_PADRAO=2100;   // R$/m² da obra sem taxa ADM quando o custo não 
 // R$/m² automático: média ponderada pela área das últimas obras MCMV finalizadas no Mais Controle, sem taxa ADM
 // (o cronograma soma a taxa ADM por casa à parte). INCC ligado por padrão; desliga em APOCFG.rm2Incc=false.
 const rm2Incc=()=>APOCFG.rm2Incc!==false;
-function rm2Padrao(){ const m=RM2AUTO&&RM2AUTO.media; if(!m) return APO_RM2_PADRAO; return (rm2Incc()?m.rm2SemAdmIncc:m.rm2SemAdm)||APO_RM2_PADRAO; }
+const rm2Fixo=()=>APOCFG.rm2Fonte==='fixo';
+function rm2Padrao(){ const m=RM2AUTO&&RM2AUTO.media; if(!m||rm2Fixo()) return APO_RM2_PADRAO; return (rm2Incc()?m.rm2SemAdmIncc:m.rm2SemAdm)||APO_RM2_PADRAO; }
 function rm2Card(){
   if(!RM2AUTO||!RM2AUTO.media) return `<div class="card" style="margin-bottom:12px"><h3>R$/m² de referência</h3><p class="hint">Usando ${brl(APO_RM2_PADRAO)}/m² fixo. O valor automático aparece depois da próxima leitura do Mais Controle (Apps Script Rev12) com obras finalizadas.</p></div>`;
   const m=RM2AUTO.media, inc=rm2Incc(), v=(k,ki)=>brl(inc?m[ki]:m[k]);
   const obs=(RM2AUTO.obras||[]).map(o=>`<tr><td>${esc(o.nome)}</td><td>${fmtDate(o.fim)}</td><td class="r num">${num(o.area).toLocaleString('pt-BR',{maximumFractionDigits:2})} m²${o.fonteArea==='Mais Controle'?' <span class="hint">(MC)</span>':''}</td><td class="r num">${brl(inc?o.rm2SemAdmIncc:o.rm2SemAdm)}</td><td class="r num">${brl(inc?o.rm2Incc:o.rm2)}</td><td class="r num">${inc?'×'+num(o.fator).toLocaleString('pt-BR',{minimumFractionDigits:4}):''}</td></tr>`).join('');
   return `<div class="card" style="margin-bottom:12px"><h3>R$/m² de referência <span class="tag">${(RM2AUTO.obras||[]).length} obra(s) finalizada(s) mais recente(s)</span></h3>
-    <div class="ruler-legend"><span>Sem taxa ADM <b>${v('rm2SemAdm','rm2SemAdmIncc')}</b> (usado na previsão)</span><span>Com taxa ADM <b>${v('rm2','rm2Incc')}</b></span></div>
+    <div class="ruler-legend"><span>Sem taxa ADM <b>${v('rm2SemAdm','rm2SemAdmIncc')}</b> ${rm2Fixo()?'':' (usado na previsão)'}</span><span>Com taxa ADM <b>${v('rm2','rm2Incc')}</b></span></div>
+    <label class="f" style="flex-direction:row;align-items:center;gap:8px;margin:8px 0">Usar na previsão <select id="rm2Fonte" style="width:auto"><option value="auto" ${rm2Fixo()?'':'selected'}>R$/m² real (Mais Controle)</option><option value="fixo" ${rm2Fixo()?'selected':''}>Parâmetro antigo (${brl(APO_RM2_PADRAO)}/m²)</option></select></label>
     <label class="f" style="flex-direction:row;align-items:center;gap:8px;margin:8px 0"><input type="checkbox" id="rm2Incc" ${inc?'checked':''} style="width:auto"> Corrigir pelo INCC até ${RM2AUTO.inccAte?RM2AUTO.inccAte.split('-').reverse().join('/'):'o último mês'}</label>
     <div class="wrap"><table class="t"><thead><tr><th>Obra de referência</th><th>Último lançamento</th><th class="r">Área</th><th class="r">R$/m² sem ADM</th><th class="r">R$/m² com ADM</th><th class="r">INCC</th></tr></thead><tbody>${obs}</tbody></table></div>
     <p class="hint" style="margin-top:6px">Custo = todos os lançamentos da obra no Mais Controle, menos a compra do lote/terreno. Média ponderada pela área. Entram só obras MCMV com status finalizada (as ${RM2AUTO.n||2} mais recentes); para trocar a referência, finalize a obra no Mais Controle. A taxa ADM entra na previsão à parte, por casa. Atualizado em ${new Date(num(RM2AUTO.em)).toLocaleDateString('pt-BR')}.</p></div>`;
@@ -1121,6 +1123,7 @@ function bind(){
   document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go({v:b.dataset.go}));
   document.querySelectorAll('[data-aba]').forEach(b=>b.onclick=()=>{ LISTA_ABA=b.dataset.aba; render(); });
   document.querySelectorAll('[data-openadm]').forEach(b=>b.onclick=e=>{ e.preventDefault(); go({v:'obra',id:b.dataset.openadm,tab:'adm',casa:0}); });
+  const rf=$('#rm2Fonte'); if(rf) rf.onchange=()=>{ APOCFG={...APOCFG,rm2Fonte:rf.value}; saveApoCfg(); };
   const ri=$('#rm2Incc'); if(ri) ri.onchange=()=>{ APOCFG={...APOCFG,rm2Incc:ri.checked}; saveApoCfg(); };
   document.querySelectorAll('[data-openapo]').forEach(b=>b.onclick=e=>{ e.preventDefault(); go({v:'obra',id:b.dataset.openapo,tab:'aportes',casa:0}); });
   const nb=$('#newBtn'); if(nb) nb.onclick=()=>go({v:'nova'});

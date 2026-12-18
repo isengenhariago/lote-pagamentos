@@ -1,5 +1,6 @@
 /**
  * Mais Controle → Medição do Cinza (IS Engenharia)
+ * Rev12.1 · 18/12/2026 (exportarCurvas: gasto e aportes diários de cada obra, para recalibrar o ritmo do cronograma)
  * Rev12 · 18/12/2026 (R$/m² real das últimas obras MCMV finalizadas no Mais Controle: cinza_config/rm2 + endereço público para o cronograma)
  * Rev11.6 · 17/12/2026 (listarParaConferir: motivo 4, entrada de R$ 5 mil ou mais na obra que não é aporte)
  * Rev11.5 · 17/12/2026 (Estorno com aporte/retirada na descrição = retirada da conta da obra, abate do aportado; sai da lista da Emilly)
@@ -31,6 +32,7 @@
  *   conferirAportes()   uma linha por obra com os recebimentos gravados: total de aportes e de outras entradas
  *   listarParaConferir() gera no Drive (pasta Mais Controle API) a lista de recebimentos sem obra e de natureza a conferir (não gasta cota)
  *   analisarRecebimentos() totais por natureza, forma e conta, e as descrições mais comuns das entradas SEM "aporte" (lê o CSV salvo, não gasta cota)
+ *   exportarCurvas()    grava no Drive um JSON com o gasto e os aportes por dia de cada obra (para recalibrar o cronograma)
  *   rm2()               recalcula e mostra no log o R$/m² das últimas obras finalizadas (não gasta cota)
  *   instalar()          cria o gatilho de hora em hora (só consulta a API quando a cota renovou)
  *
@@ -579,6 +581,36 @@ function calcularRm2_(lidoEm, verbose) {
     if (semArea.length) Logger.log('Finalizadas SEM área (cadastre no app ou no Mais Controle): %s', semArea.join(', '));
   }
   return out;
+}
+
+/** Gasto e aportes por dia de cada obra (somados por dia, sem descrição dos lançamentos), para recalibrar o cronograma. */
+function exportarCurvas() {
+  const csvL = csvSalvo_(T_LANC), csvO = csvSalvo_(T_OBRAS), csvR = csvSalvo_(T_REC);
+  if (!csvL || !csvO) { Logger.log('Lançamentos ou obras ainda não baixados.'); return; }
+  const O = lerCsv_(csvO), ho = O.cabN, io = mapaObras_(ho);
+  const iSt = achar_(ho, [/^status obra$/]), iTp = achar_(ho, [/^tipo obra$/]), iAr = achar_(ho, [/^area total$/]);
+  const ob = {};
+  O.linhas.forEach(r => { const id = String(r[io.id] || '').trim(); if (id) ob[id] = { id, nome: String(r[io.nome] || '').trim(), status: iSt >= 0 ? String(r[iSt] || '') : '', tipo: iTp >= 0 ? String(r[iTp] || '') : '', areaMc: iAr >= 0 ? numero_(r[iAr]) : 0, dias: {}, apo: {} }; });
+  lerColecao_('cinza_obras').forEach(o => { const mc = String(o.mcObra || '').replace(/^obra-/, ''); if (!ob[mc]) return;
+    const ar = (o.casas || []).map(c => numero_(c && c.area)).filter(a => a > 0);
+    ob[mc].app = { nome: o.nomeCurto || '', inicio: o.inicio || '', casas: ar.length, area: ar.reduce((a, b) => a + b, 0) }; });
+  const L = lerCsv_(csvL), M = mapaLanc_(L.cabN), cel = (r, k) => (M[k] >= 0 ? String(r[M[k]] == null ? '' : r[M[k]]).trim() : '');
+  const r2 = x => Math.round(x * 100) / 100;
+  L.linhas.forEach(r => {
+    const o = ob[cel(r, 'obraId')]; if (!o) return;
+    const vp = Math.abs(numero_(cel(r, 'vparc'))), vt = Math.abs(numero_(cel(r, 'total'))), v = vp > 0 ? vp : vt; if (!v) return;
+    const data = dataIso_(cel(r, 'venc')) || dataIso_(cel(r, 'comp')) || dataIso_(cel(r, 'dlanc')); if (!data) return;
+    const d = norm_(cel(r, 'desc')), cat = norm_(cel(r, 'cat')), x = o.dias[data] = o.dias[data] || [0, 0, 0, 0];   // [obra, taxa ADM, lote, mão de obra]
+    if (RM2_LOTE_RE.test(d) || RM2_LOTE_RE.test(cat)) x[2] = r2(x[2] + v); else if (ADM_RE.test(d)) x[1] = r2(x[1] + v); else { x[0] = r2(x[0] + v); if (/mao de obra|empreit/.test(cat + ' ' + d)) x[3] = r2(x[3] + v); }
+  });
+  if (csvR) { const R = lerCsv_(csvR), h = R.cabN, ix = re => achar_(h, [re]);
+    const i = { ob: ix(/^id obra$/), d: ix(/data recebimento/), v: ix(/valor recebido/), desc: ix(/^descricao/), nat: ix(/^natureza/) };
+    R.linhas.forEach(r => { const o = ob[String(r[i.ob] || '').trim()]; if (!o) return; const data = dataIso_(r[i.d]); const v = Math.abs(numero_(r[i.v])); if (!data || !v) return;
+      const x = o.apo[data] = o.apo[data] || [0, 0, 0];   // [aporte, retirada, outras entradas]
+      if (ehAporte_(r[i.nat], r[i.desc])) x[0] = r2(x[0] + v); else if (ehRetirada_(r[i.nat], r[i.desc])) x[1] = r2(x[1] + v); else x[2] = r2(x[2] + v); }); }
+  const lista = Object.keys(ob).map(k => ob[k]).filter(o => Object.keys(o.dias).length);
+  const f = pasta_().createFile('Curvas das obras ' + Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd') + '.json', JSON.stringify({ em: Date.now(), colunasDias: ['obra', 'taxaAdm', 'lote', 'maoDeObra'], colunasAportes: ['aporte', 'retirada', 'outras'], obras: lista }), MimeType.PLAIN_TEXT);
+  Logger.log('%s obras exportadas (%s finalizadas). Arquivo: %s', lista.length, lista.filter(o => RM2_FIM_RE.test(norm_(o.status))).length, f.getUrl());
 }
 
 /** Lê uma coleção inteira do Firestore e converte os campos para objetos JS. */
