@@ -11,6 +11,7 @@
   MEDIÇÃO DO CINZA – IS ENGENHARIA · Rev10.1 (07/12/2026)
   Rev13 (18/12/2026): "Pedir nesta semana" calculado pelo gasto real da obra no Mais Controle (cinza_aportes.gasto, Apps Script Rev13); previsão com prazo real (+7%) e colchão de 3% (backtest de 9 obras de investidor 2025–26).
   Rev13.1 (18/12/2026): R$/m² lido de cinza_aportes/_rm2 (só Iago e Emily); exportar abre tela no app com Enviar PDF / Enviar imagem (folha de compartilhar do iPhone; funciona no app salvo na tela de início).
+  Rev13.7 (18/12/2026): PDF exportado corta as páginas só entre linhas/blocos e repete o cabeçalho da tabela.
   Rev13.6 (18/12/2026): tabela "Cronograma de aportes previsto" da obra mostra daqui pra frente o mesmo cronograma do PDF (1 aporte por casa na venda).
   Rev13.5 (18/12/2026): etapa 2 (após a venda) = 1 aporte por casa de R$ 5.800 (mediana real de 9 obras de investidor), no lugar dos aportes picados.
   Rev13.4 (18/12/2026): termos das etapas: "Obra e vistoria da Caixa" e "Após a venda: elétrica final e arremates".
@@ -705,6 +706,27 @@ ${feitos?`<h2>Aportes já recebidos</h2><table><thead><tr><th>Data</th><th class
 // Mostra o cronograma dentro do app (no iPhone, o app salvo na tela de início não abre janelas nem imprime)
 // e gera PDF e imagem para enviar pelo compartilhar do celular (WhatsApp, e-mail…) ou baixar no computador.
 function carregarJs(src){ return new Promise((ok,erro)=>{ if(document.querySelector('script[src="'+src+'"]')) return ok(); const s=document.createElement('script'); s.src=src; s.onload=ok; s.onerror=()=>erro(new Error('não carregou '+src)); document.head.appendChild(s); }); }
+// Rev13.7 · pontos de corte das páginas do PDF (A4: 190 × 277 mm úteis), em px da página capturada.
+// Corta sempre entre blocos (linha da tabela, cartões, gráfico, parágrafo) e não deixa título sozinho no fim da página;
+// quando a página começa no meio de uma tabela, repete o cabeçalho dela.
+function quebrasPdf_(alvo){
+  const base=alvo.getBoundingClientRect().top, W=alvo.scrollWidth, H=alvo.scrollHeight, pagPx=277*W/190;
+  const R=el=>{ const r=el.getBoundingClientRect(); return {t:r.top-base, b:r.bottom-base}; };
+  const blocos=[...alvo.querySelectorAll('header,.kp,.bar,.leg,.fases,svg,h2,tr,p,footer')].map(el=>({el,...R(el)}));
+  const titulos=blocos.filter(x=>x.el.tagName==='H2');
+  const corta=c=>!blocos.some(x=>x.t<c-1&&x.b>c+1) && !titulos.some(h=>h.b<=c+1&&c-h.b<40);
+  const cabDe=c=>{ const tr=blocos.find(x=>x.el.tagName==='TR'&&Math.abs(x.t-c)<2&&x.el.parentElement.tagName==='TBODY'); if(!tr) return null;
+    const th=tr.el.closest('table').tHead; if(!th) return null; const r=R(th); return {y:r.t, h:r.b-r.t}; };
+  const paginas=[]; let ini=0, n=0;
+  while(ini<H-1 && n++<50){
+    const cab=paginas.length?cabDe(ini):null, lim=ini+pagPx-(cab?cab.h:0);
+    if(lim>=H){ paginas.push({ini,fim:H,cab}); break; }
+    const cand=blocos.flatMap(x=>[x.t,x.b]).filter(c=>c>ini+40&&c<=lim&&corta(c)).sort((a,b)=>b-a);
+    const fim=cand.length?cand[0]:lim;
+    paginas.push({ini,fim,cab}); ini=fim;
+  }
+  return {paginas};
+}
 async function abrirExport(html, nome){
   const ov=document.createElement('div'); ov.id='cxOv';
   ov.style.cssText='position:fixed;inset:0;z-index:9999;background:#fff;display:flex;flex-direction:column';
@@ -726,11 +748,18 @@ async function abrirExport(html, nome){
     await Promise.all([carregarJs('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js'), carregarJs('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js')]);
     const alvo=fr.contentDocument.querySelector('.pg'); fr.contentDocument.documentElement.classList.add('cap');   // captura sempre na largura de computador
     const cv=await html2canvas(alvo,{scale:2,backgroundColor:'#ffffff',windowWidth:800,width:alvo.scrollWidth,height:alvo.scrollHeight});
+    const quebras=quebrasPdf_(alvo), Wcap=alvo.scrollWidth;   // medidos na mesma largura da captura
     fr.contentDocument.documentElement.classList.remove('cap');
     const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
     png=new File([blob], nome+'.png', {type:'image/png'});
-    const {jsPDF}=window.jspdf, doc=new jsPDF({unit:'mm',format:'a4'}), mw=190, ph=277, ih=cv.height*mw/cv.width, url=cv.toDataURL('image/jpeg',0.92);
-    let y=0; while(y<ih){ if(y>0) doc.addPage(); doc.addImage(url,'JPEG',10,10-y,mw,ih); y+=ph; }
+    // Rev13.7: uma página por vez, cortando só entre linhas/blocos (nunca no meio de um pagamento), com o cabeçalho da tabela repetido
+    const {jsPDF}=window.jspdf, doc=new jsPDF({unit:'mm',format:'a4'}), mw=190, k=cv.width/Wcap, mm=mw/Wcap;
+    quebras.paginas.forEach((pg,i)=>{ if(i) doc.addPage();
+      const cab=pg.cab, hc=cab?cab.h:0, c2=document.createElement('canvas'); c2.width=cv.width; c2.height=Math.ceil((hc+pg.fim-pg.ini)*k);
+      const g=c2.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,c2.width,c2.height);
+      if(cab) g.drawImage(cv,0,cab.y*k,cv.width,cab.h*k,0,0,cv.width,cab.h*k);
+      g.drawImage(cv,0,pg.ini*k,cv.width,(pg.fim-pg.ini)*k,0,hc*k,cv.width,(pg.fim-pg.ini)*k);
+      doc.addImage(c2.toDataURL('image/jpeg',0.92),'JPEG',10,10,mw,c2.height/k*mm); });
     pdf=new File([doc.output('blob')], nome+'.pdf', {type:'application/pdf'});
     ov.querySelector('#cxPdf').disabled=false; ov.querySelector('#cxImg').disabled=false; st.textContent='Pronto: envie em PDF ou imagem';
   }catch(e){ st.textContent='Não consegui gerar o arquivo ('+(e.message||e)+'). Tire um print da tela.'; }
