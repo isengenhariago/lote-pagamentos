@@ -1,5 +1,6 @@
 /**
  * Mais Controle → Medição do Cinza (IS Engenharia)
+ * Rev13.1 · 18/12/2026 (R$/m² gravado em cinza_aportes/_rm2, que os engenheiros não leem; apaga o antigo cinza_config/rm2)
  * Rev13 · 18/12/2026 (gasto total pago de cada obra em cinza_aportes.gasto: o app calcula o aporte da semana pelo gasto real; demarcação/ART do lote contam como obra)
  * Rev12.3 · 18/12/2026 (R$/m²: obras de referência escolhidas em RM2_REF, pagamentos desde 11/2025; obras da IS/Iago entram no R$/m²)
  * Rev12.2 · 18/12/2026 (INCC pelo intervalo de datas: a API do BCB limita "últimos" a 20; limpeza/terraplenagem do lote conta como obra)
@@ -45,7 +46,7 @@
  * R$/m² (Rev12): a cada leitura, pega as RM2_OBRAS obras MCMV mais recentes com status finalizada no Mais Controle,
  * soma TODOS os lançamentos (só sai a compra do lote/terreno) e divide pela área construída (casas do app de medição;
  * sem a obra no app, area_total do Mais Controle). Guarda com e sem taxa ADM, com e sem correção pelo INCC (BCB 192),
- * em cinza_config/rm2 e na propriedade RM2_JSON, que o doGet() publica para o Cronograma do Investidor
+ * em cinza_aportes/_rm2 (só Iago e Emily) e na propriedade RM2_JSON, que o doGet() publica para o Cronograma do Investidor
  * (Implantar → Nova implantação → App da Web, executar como eu, acesso qualquer pessoa).
  */
 
@@ -584,7 +585,8 @@ function calcularRm2_(lidoEm, verbose) {
     media: { rm2: r2(soma('rm2')), rm2SemAdm: r2(soma('rm2SemAdm')), rm2Incc: r2(soma('rm2Incc')), rm2SemAdmIncc: r2(soma('rm2SemAdmIncc')) },
     n: nObras, inccAte, inccSerie: INCC_SERIE, candidatas: fins.slice(0, 8).map(o => o.nome + ' (' + o.fim + ')') };
   P.setProperty('RM2_JSON', JSON.stringify(out));
-  commit_([docWrite_('rm2', { json: { stringValue: JSON.stringify(out) }, em: { integerValue: String(lidoEm) } }, 'cinza_config')]);
+  commit_([docWrite_('_rm2', { json: { stringValue: JSON.stringify(out) }, em: { integerValue: String(lidoEm) } }, COLECAO_APO),
+    { delete: 'projects/' + PROJETO_FIREBASE + '/databases/(default)/documents/cinza_config/rm2' }]);   // versão antiga ficava onde os engenheiros leem
   Logger.log('R$/m² (média das %s obras de referência, ponderada pela área): com ADM R$ %s · sem ADM R$ %s · corrigido INCC até %s: com ADM R$ %s · sem ADM R$ %s',
     usa.length, out.media.rm2, out.media.rm2SemAdm, inccAte || '(INCC indisponível)', out.media.rm2Incc, out.media.rm2SemAdmIncc);
   usa.forEach(o => Logger.log('  %s · fim %s · %s m² (%s) · custo R$ %s (ADM R$ %s · lote fora R$ %s) · R$/m² %s · sem ADM %s · INCC ×%s', o.nome, o.fim, r2(o.area), o.fonteArea, r2(o.custo), r2(o.adm), r2(o.lote), o.rm2, o.rm2SemAdm, o.fator.toFixed(4)));

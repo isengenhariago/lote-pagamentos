@@ -10,7 +10,10 @@
 <!--
   MEDIÇÃO DO CINZA – IS ENGENHARIA · Rev10.1 (07/12/2026)
   Rev13 (18/12/2026): "Pedir nesta semana" calculado pelo gasto real da obra no Mais Controle (cinza_aportes.gasto, Apps Script Rev13); previsão com prazo real (+7%) e colchão de 3% (backtest de 9 obras de investidor 2025–26).
-  Rev12 (18/12/2026): R$/m² padrão dos aportes = média real das últimas obras MCMV finalizadas no Mais Controle (cinza_config/rm2, Apps Script Rev12), sem taxa ADM, com opção de corrigir pelo INCC.
+  Rev13.1 (18/12/2026): R$/m² lido de cinza_aportes/_rm2 (só Iago e Emily); exportar abre tela no app com Enviar PDF / Enviar imagem (folha de compartilhar do iPhone; funciona no app salvo na tela de início).
+  Rev13.3 (18/12/2026): cronograma exportado separa o grosso da obra (até a documentação final) dos arremates finais picados, com resumo, faixa no gráfico e linha separadora.
+  Rev13.2 (18/12/2026): abre mais rápido: cache local do Firestore (enablePersistence) e um desenho por quadro quando vários dados chegam juntos; textos do colchão (3%) atualizados.
+  Rev12 (18/12/2026): R$/m² padrão dos aportes = média real das últimas obras MCMV finalizadas no Mais Controle (cinza_aportes/_rm2, Apps Script Rev13.1), sem taxa ADM, com opção de corrigir pelo INCC.
   Rev11.6 (17/12/2026): Emily (is.engenhariago@gmail.com) vê as abas Taxa ADM e Aportes.
   Rev11.5 (17/12/2026): Estorno com "aporte"/"retirada" na descrição = retirada da conta da obra: abate do aportado (Iago).
   Rev11.4 (17/12/2026): aba Aportes avisa aportes sem obra no Mais Controle (cinza_aportes/_semobra, gravado pelo Apps Script Rev11.4).
@@ -292,7 +295,7 @@ let ADMCFG = {admCasa:17000, porObra:{}};   // cinza_adm/_config
 let APO = {};      // cinza_aportes: recebimentos do Mais Controle por obra (mesmo id do cinza_mc)
 let APOCFG = {porObra:{}};   // cinza_aportes/_config: dados do cronograma por obra
 let APOMAN = {};   // cinza_aportes/_manual: planilha de Recebimentos importada por obra
-let RM2AUTO = null; // cinza_config/rm2: R$/m² real das últimas obras finalizadas (Apps Script Rev12)
+let RM2AUTO = null; // cinza_aportes/_rm2: R$/m² real das últimas obras finalizadas (Apps Script Rev12)
 let APOSEM = null; // cinza_aportes/_semobra: aportes recebidos sem obra vinculada no Mais Controle
 let LISTA_ABA = 'med';   // aba da página principal: med | adm | apo
 const canAdm = () => DEMO || (!!user && ADM_VIEW.includes(user.email));   // cinza_mc: pagamentos do Mais Controle por obra (gravados pelo script do Apps Script)
@@ -440,7 +443,7 @@ function admCalc(id,o){
 /* ===================== APORTES (Rev11) =====================
    Motor copiado do Cronograma do Investidor Rev11 (isengenhariago/cronograma-investidor/index.html):
    curva média de desembolso de 7 obras, prazos pela regra IS e chamada semanal com folga de 1 semana
-   e colchão de 4%. Se o cronograma mudar, atualizar CURVES e simular aqui também. */
+   e colchão de 3% (Rev13: prazo ×1,07). Se o cronograma mudar, atualizar CURVES e simular aqui também. */
 const CRONO = (()=>{
   const CURVES={"ABADIA 2": [0.0875, 0.1747, 0.1873, 0.1993, 0.2635, 0.2804, 0.3196, 0.416, 0.5004, 0.5513, 0.6006, 0.6311, 0.6733, 0.6916, 0.7297, 0.7713, 0.8764, 0.9051, 0.9121, 0.9299, 0.9528, 0.9603, 0.9653, 0.9655, 0.9655, 0.9665, 0.9669, 0.9669, 0.9672, 0.9822, 0.9823], "GOMES 4": [0.0679, 0.1194, 0.1584, 0.2047, 0.2141, 0.2547, 0.3452, 0.3648, 0.4052, 0.4411, 0.504, 0.5561, 0.5807, 0.6232, 0.689, 0.7427, 0.7747, 0.8463, 0.905, 0.9227, 0.9536, 0.964, 0.9647, 0.9655, 0.9785, 0.9801, 0.9933, 0.9973, 0.9976, 1.0, 1.0], "IS 5": [0.0503, 0.1192, 0.1639, 0.2223, 0.2718, 0.3071, 0.3639, 0.4753, 0.5447, 0.5953, 0.62, 0.6721, 0.6879, 0.7547, 0.7719, 0.7743, 0.8261, 0.8521, 0.8931, 0.8931, 0.9519, 0.9554, 0.9713, 0.9821, 0.9832, 0.9834, 0.9855, 0.986, 0.9867, 0.9876, 0.9881], "LANA 6": [0.019, 0.0624, 0.1827, 0.2391, 0.288, 0.3187, 0.3926, 0.4612, 0.5392, 0.5985, 0.6964, 0.697, 0.7546, 0.7939, 0.8301, 0.8313, 0.8853, 0.8856, 0.9048, 0.9395, 0.9509, 0.9509, 0.9509, 0.9571, 0.9574, 0.9574, 0.9638, 0.9653, 0.9657, 0.9671, 0.9671], "OSCAR 3": [0.0005, 0.0761, 0.127, 0.1822, 0.2454, 0.3869, 0.409, 0.4918, 0.6055, 0.6597, 0.6949, 0.701, 0.7226, 0.8304, 0.8734, 0.8876, 0.8946, 0.897, 0.9022, 0.9079, 0.9585, 0.9654, 0.9723, 0.9862, 0.9931, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], "IAGO 4": [0.0354, 0.0657, 0.1215, 0.1692, 0.2085, 0.2751, 0.3753, 0.4084, 0.4992, 0.5386, 0.568, 0.6147, 0.6364, 0.6472, 0.6995, 0.7558, 0.8167, 0.8599, 0.923, 0.9383, 0.9661, 0.9726, 0.9789, 0.9836, 0.9873, 0.9881, 0.998, 0.9984, 1.0, 1.0, 1.0], "LANA 7": [0.0018, 0.0457, 0.069, 0.0908, 0.1887, 0.2801, 0.3299, 0.3913, 0.4756, 0.4992, 0.5621, 0.6381, 0.6753, 0.7415, 0.7863, 0.8498, 0.8559, 0.9098, 0.9105, 0.9266, 0.9516, 0.9658, 0.9694, 0.9847, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]};
   const XS=Array.from({length:31},(_,i)=>i*0.05), NOMES=Object.keys(CURVES);
@@ -509,7 +512,7 @@ const rm2Incc=()=>APOCFG.rm2Incc!==false;
 const rm2Fixo=()=>APOCFG.rm2Fonte==='fixo';
 function rm2Padrao(){ const m=RM2AUTO&&RM2AUTO.media; if(!m||rm2Fixo()) return APO_RM2_PADRAO; return (rm2Incc()?m.rm2SemAdmIncc:m.rm2SemAdm)||APO_RM2_PADRAO; }
 function rm2Card(){
-  if(!RM2AUTO||!RM2AUTO.media) return `<div class="card" style="margin-bottom:12px"><h3>R$/m² de referência</h3><p class="hint">Usando ${brl(APO_RM2_PADRAO)}/m² fixo. O valor automático aparece depois da próxima leitura do Mais Controle (Apps Script Rev12) com obras finalizadas.</p></div>`;
+  if(!RM2AUTO||!RM2AUTO.media) return `<div class="card" style="margin-bottom:12px"><h3>R$/m² de referência</h3><p class="hint">Usando ${brl(APO_RM2_PADRAO)}/m² fixo. O valor automático aparece depois da próxima leitura do Mais Controle (Apps Script Rev13.1 ou mais novo).</p></div>`;
   const m=RM2AUTO.media, inc=rm2Incc(), v=(k,ki)=>brl(inc?m[ki]:m[k]);
   const obs=(RM2AUTO.obras||[]).map(o=>`<tr><td>${esc(o.nome)}</td><td>${fmtDate(o.fim)}</td><td class="r num">${num(o.area).toLocaleString('pt-BR',{maximumFractionDigits:2})} m²${o.fonteArea==='Mais Controle'?' <span class="hint">(MC)</span>':''}</td><td class="r num">${brl(inc?o.rm2SemAdmIncc:o.rm2SemAdm)}</td><td class="r num">${brl(inc?o.rm2Incc:o.rm2)}</td><td class="r num">${inc?'×'+num(o.fator).toLocaleString('pt-BR',{minimumFractionDigits:4}):''}</td></tr>`).join('');
   return `<div class="card" style="margin-bottom:12px"><h3>R$/m² de referência <span class="tag">${(RM2AUTO.obras||[]).length} obra(s) finalizada(s) mais recente(s)</span></h3>
@@ -588,7 +591,7 @@ function aportesTab(id,o){
       ${inp('T','Elétrica, louças e doc. (meses)',c.T||'','1','inputmode="decimal"')}
       <label class="f">Periodicidade<select data-apo="per">${[[1,'Semanal'],[2,'Quinzenal'],[4,'Mensal']].map(([v,l])=>`<option value="${v}" ${p.per===v?'selected':''}>${l}</option>`).join('')}</select></label>
     </div>
-    <p class="hint" style="margin-top:6px">Mesmo cálculo do Cronograma do Investidor Rev11: ${p.casas} casa(s) de ${p.area.toLocaleString('pt-BR',{maximumFractionDigits:2})} m², custo ${brl(p.obra)} + taxa ADM ${brl(p.adm)}${admPropria(id,o)?' (obra própria: sem taxa)':` (${brl(p.admCasa)}/casa)`} = <b>${brl(p.T)}</b>. Chamada ${({1:'semanal',2:'quinzenal',4:'mensal'})[p.per]}, folga de 1 semana, colchão de 4% e aporte final da documentação separado. Deixe em branco para usar o padrão.</p></div>`;
+    <p class="hint" style="margin-top:6px">Mesmo cálculo do Cronograma do Investidor Rev12: ${p.casas} casa(s) de ${p.area.toLocaleString('pt-BR',{maximumFractionDigits:2})} m², custo ${brl(p.obra)} + taxa ADM ${brl(p.adm)}${admPropria(id,o)?' (obra própria: sem taxa)':` (${brl(p.admCasa)}/casa)`} = <b>${brl(p.T)}</b>. Chamada ${({1:'semanal',2:'quinzenal',4:'mensal'})[p.per]}, prazo real (+7% sobre a regra IS), folga de 1 semana, colchão de 3% e aporte final da documentação separado. Deixe em branco para usar o padrão.</p></div>`;
   if(!p.ini) return cfg+`<div class="card"><p class="hint">Informe o início da obra (aqui ou em <b>Dados da obra</b>) para calcular a previsão de aportes.</p></div>`;
   const pr=p.T?a.prevHoje/p.T:0, ap=p.T?a.aportado/p.T:0;
   const figs=`<div class="card"><h3>Aportes${a.inv?' · '+esc(a.inv):''}</h3>
@@ -634,6 +637,9 @@ function cronoInvestidor(id,o){
 function exportarCronograma(id){
   const o=OBRAS[id]; if(!o) return; const {a,p,T,falta,lista,hoje}=cronoInvestidor(id,o);
   const pc=T?a.aportado/T:0, fim=lista.length?lista[lista.length-1].data:hoje;
+  // Rev13.3: o grosso da obra fecha na documentação final; depois só arremates de entrega (após o banco liberar)
+  const iF=lista.findIndex(c=>c.final), gros=iF>=0?lista[iF]:null, arr=iF>=0?lista.slice(iF+1):[], vArr=arr.reduce((s,c)=>s+c.a,0);
+  const brlK=v=>'R$ '+(v/1000).toLocaleString('pt-BR',{maximumFractionDigits:v<10000?1:0})+' mil';
   // gráfico: aportado real (escuro) e previsto a aportar (azul), acumulado ao longo das semanas
   const W=640,H=200,pad=34; const pts=[{d:p.ini,v:0}]; let acc=0;
   a.aportes.slice().sort((x,y)=>x.data<y.data?-1:1).forEach(x=>{ if(x.data>hoje) return; pts.push({d:x.data,v:acc}); acc+=num(x.valor); pts.push({d:x.data,v:acc}); }); pts.push({d:hoje,v:acc});
@@ -643,9 +649,12 @@ function exportarCronograma(id){
   const prev=[{d:hoje,v:a.aportado}].concat(lista.map(c=>({d:c.data,v:c.acc}))).map(q=>`${X(q.d).toFixed(1)},${Y(q.v).toFixed(1)}`).join(' ');
   const svg=`<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Aportes acumulados"><line x1="${pad}" y1="${Y(T)}" x2="${W-pad}" y2="${Y(T)}" stroke="#94969A" stroke-dasharray="4 4"/><text x="${pad}" y="${Y(T)-6}" font-size="11" fill="#5a6270">Total da obra ${brl(T)}</text>
     <line x1="${X(hoje)}" y1="${pad-10}" x2="${X(hoje)}" y2="${H-pad}" stroke="#94969A"/><text x="${X(hoje)+4}" y="${pad-2}" font-size="11" fill="#5a6270">hoje</text>
+    ${gros&&arr.length?`<rect x="${X(gros.data)}" y="${pad-10}" width="${Math.max(0,X(fim)-X(gros.data))}" height="${H-2*pad+10}" fill="#eef3f8"/><line x1="${X(gros.data)}" y1="${pad-10}" x2="${X(gros.data)}" y2="${H-pad}" stroke="#0071B9" stroke-dasharray="2 3"/><text x="${X(gros.data)-4}" y="${H-pad-6}" font-size="11" fill="#0071B9" text-anchor="end">fim do grosso · sem. ${gros.sem}</text><text x="${(X(gros.data)+X(fim))/2}" y="${H-pad-6}" font-size="10" fill="#5a6270" text-anchor="middle">arremates</text>`:''}
     <polyline points="${prev}" fill="none" stroke="#0071B9" stroke-width="3" stroke-dasharray="7 5"/><polyline points="${real}" fill="none" stroke="#001C37" stroke-width="3"/>
     <text x="${pad}" y="${H-10}" font-size="11" fill="#5a6270">${fmtDate(p.ini)}</text><text x="${W-pad}" y="${H-10}" font-size="11" fill="#5a6270" text-anchor="end">${fmtDate(fim)}</text></svg>`;
-  const linhas=lista.map((c,i)=>`<tr${c.agora?' class="agora"':''}><td>${i+1}</td><td>${c.agora?'<b>Esta semana</b>':'Semana '+c.sem}</td><td>${fmtDate(c.data)}</td><td class="r"><b>${brl(c.a)}</b></td><td class="r">${brl(c.acc)}</td><td>${c.final?'Documentação final (habite-se, averbação)':''}</td></tr>`).join('');
+  const linhas=lista.map((c,i)=>(arr.length&&i===iF+1?`<tr class="sep"><td colspan="6">Arremates finais e entrega · ${arr.length} aporte(s) pequeno(s), ${brl(vArr)} (${T?(vArr/T*100).toLocaleString('pt-BR',{maximumFractionDigits:0}):0}% do total), depois que o banco libera o recurso</td></tr>`:'')+
+    `<tr class="${c.agora?'agora':''}${iF>=0&&i>iF?' arr':''}${c.final?' fim':''}"><td>${i+1}</td><td>${c.agora?'<b>Esta semana</b>':'Semana '+c.sem}</td><td>${fmtDate(c.data)}</td><td class="r">${iF>=0&&i>iF?brl(c.a):'<b>'+brl(c.a)+'</b>'}</td><td class="r">${brl(c.acc)}</td><td>${c.final?'<b>Documentação final</b> (habite-se, averbação) · fim do grosso da obra':''}</td></tr>`).join('');
+  const resumo=gros?`<div class="fases"><div class="fa g"><div class="l">Grosso da obra</div><div class="v">até a semana ${gros.sem}</div><div class="s">${fmtDate(gros.data)} · ${brl(gros.acc)} aportados (${T?(gros.acc/T*100).toLocaleString('pt-BR',{maximumFractionDigits:0}):0}% do total)</div></div>${arr.length?`<div class="fa"><div class="l">Arremates finais e entrega</div><div class="v">${brlK(vArr)} picados</div><div class="s">${arr.length} aporte(s) pequeno(s) até ${fmtDate(fim)}, após a liberação do banco</div></div>`:''}</div>`:'';
   const feitos=a.aportes.filter(x=>!x.retirada).map(x=>`<tr><td>${fmtDate(x.data)}</td><td class="r">${brl(num(x.valor),2)}</td></tr>`).join('');
   const nomeInv=a.inv||'investidor';
   const html=`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cronograma de aportes · ${esc(tituloObra(o))}</title>
@@ -654,19 +663,54 @@ function exportarCronograma(id){
 .kp{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:16px 0}.k{background:var(--claro);border-radius:10px;padding:12px}.k .l{font-size:12px;color:var(--cinza)}.k .v{font-size:22px;font-weight:700}
 .bar{height:14px;background:#dde5ee;border-radius:7px;overflow:hidden}.bar i{display:block;height:100%;background:var(--navy)}
 h2{font-size:16px;margin:22px 0 8px}table{width:100%;border-collapse:collapse;font-size:14px}th{background:var(--navy);color:#fff;text-align:left;padding:7px 8px;font-weight:600}td{padding:7px 8px;border-bottom:1px solid #e3e8ee}.r{text-align:right;white-space:nowrap}tr.agora td{background:#e6f1fa}
+.fases{display:grid;grid-template-columns:1.2fr 1fr;gap:10px;margin:14px 0 4px}.fa{border:1px solid #dde5ee;border-radius:10px;padding:10px 12px}.fa.g{border-color:var(--azul);background:#e6f1fa}.fa .l{font-size:12px;color:var(--cinza)}.fa .v{font-size:19px;font-weight:700}.fa .s{font-size:12px;color:var(--cinza)}
+tr.sep td{background:#f3f5f8;color:var(--cinza);font-size:12px;font-weight:600;padding:9px 8px}tr.arr td{color:var(--cinza)}tr.fim td{border-bottom:2px solid var(--azul)}
 .leg{font-size:12px;color:var(--cinza);display:flex;gap:16px;margin-top:4px}.leg i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:4px}
 .nota{font-size:12px;color:var(--cinza);margin-top:14px;line-height:1.5}.acoes{text-align:center;margin:18px 0}.acoes button{background:var(--azul);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:15px;cursor:pointer}
-footer{font-size:11px;color:var(--cinza);margin-top:18px;border-top:1px solid #e3e8ee;padding-top:8px}@media print{.acoes{display:none}.pg{padding:0}}@media(max-width:520px){.kp{grid-template-columns:1fr}}</style></head><body><div class="pg">
+footer{font-size:11px;color:var(--cinza);margin-top:18px;border-top:1px solid #e3e8ee;padding-top:8px}@media print{.acoes{display:none}.pg{padding:0}}@media(max-width:520px){.kp,.fases{grid-template-columns:1fr}}.cap .pg{width:760px;max-width:none}.cap .kp{grid-template-columns:repeat(3,1fr)!important}.cap .fases{grid-template-columns:1.2fr 1fr!important}</style></head><body><div class="pg">
 <header><h1>Cronograma de aportes</h1><p>${esc(tituloObra(o))} · ${esc(nomeInv)} · ${p.casas} casa(s) · posição em ${fmtDate(hoje)}</p></header>
 <div class="kp"><div class="k"><div class="l">Investimento previsto na obra</div><div class="v">${brl(T)}</div></div><div class="k"><div class="l">Já aportado</div><div class="v">${brl(a.aportado)}</div></div><div class="k"><div class="l">Falta aportar</div><div class="v">${brl(falta)}</div></div></div>
 <div class="bar"><i style="width:${Math.min(100,pc*100).toFixed(1)}%"></i></div><div class="leg" style="justify-content:space-between"><span>${(pc*100).toLocaleString('pt-BR',{maximumFractionDigits:0})}% aportado</span><span>${lista.length} aporte(s) previsto(s) até ${fmtDate(fim)}</span></div>
+${resumo}
 <h2>Evolução dos aportes</h2>${svg}<div class="leg"><span><i style="background:#001C37"></i>Aportado</span><span><i style="background:#0071B9"></i>Previsto</span></div>
 <h2>Próximos aportes</h2>${lista.length?`<table><thead><tr><th>#</th><th>Semana da obra</th><th>Data</th><th class="r">Valor</th><th class="r">Total acumulado</th><th></th></tr></thead><tbody>${linhas}</tbody></table>`:'<p>Nenhum aporte pendente: a obra está totalmente aportada.</p>'}
 ${feitos?`<h2>Aportes já recebidos</h2><table><thead><tr><th>Data</th><th class="r">Valor</th></tr></thead><tbody>${feitos}</tbody><tfoot><tr><td><b>Total</b></td><td class="r"><b>${brl(a.aportado,2)}</b></td></tr></tfoot></table>`:''}
-<p class="nota">Valores e datas são uma previsão pelo ritmo real das obras da IS e são ajustados toda semana conforme o andamento da obra. A IS confirma cada aporte antes da data. O aporte marcado como documentação final cobre ISS, averbação, CND e habite-se; os aportes seguintes fecham elétrica, louças e acabamentos.</p>
-<div class="acoes"><button onclick="window.print()">Salvar em PDF / imprimir</button></div>
+<p class="nota">Valores e datas são uma previsão pelo ritmo real das obras da IS e são ajustados toda semana conforme o andamento da obra. A IS confirma cada aporte antes da data. O aporte marcado como documentação final cobre ISS, averbação, CND e habite-se e fecha o grosso da obra. Os aportes seguintes são pequenos e servem aos arremates finais para a entrega (elétrica, louças, acabamentos), feitos depois que o banco libera o recurso; as datas deles dependem dos prazos da Caixa e da Prefeitura.</p>
 <footer>IS Engenharia · Responsável técnico: Eng. Civil Iago Felipe Tomaz Serbeto · CREA 1017361932D-GO</footer></div></body></html>`;
-  const w=window.open('','_blank'); if(!w){ toast('Libere pop-ups para exportar'); return; } w.document.open(); w.document.write(html); w.document.close();
+  abrirExport(html, 'Cronograma de aportes - '+(o.nomeCurto||tituloObra(o)).replace(/[\\/:*?"<>|]/g,'').trim());
+}
+// Mostra o cronograma dentro do app (no iPhone, o app salvo na tela de início não abre janelas nem imprime)
+// e gera PDF e imagem para enviar pelo compartilhar do celular (WhatsApp, e-mail…) ou baixar no computador.
+function carregarJs(src){ return new Promise((ok,erro)=>{ if(document.querySelector('script[src="'+src+'"]')) return ok(); const s=document.createElement('script'); s.src=src; s.onload=ok; s.onerror=()=>erro(new Error('não carregou '+src)); document.head.appendChild(s); }); }
+async function abrirExport(html, nome){
+  const ov=document.createElement('div'); ov.id='cxOv';
+  ov.style.cssText='position:fixed;inset:0;z-index:9999;background:#fff;display:flex;flex-direction:column';
+  ov.innerHTML=`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 12px;padding-top:calc(10px + env(safe-area-inset-top));background:#001C37">
+    <button class="btn ghost" id="cxFecha" style="background:#fff">‹ Voltar</button><span id="cxSt" style="color:#fff;font-size:13px;flex:1">Preparando PDF e imagem…</span>
+    <button class="btn blue" id="cxPdf" disabled>Enviar PDF</button><button class="btn blue" id="cxImg" disabled>Enviar imagem</button></div>
+    <iframe id="cxFr" style="flex:1;border:0;width:100%" title="Cronograma de aportes"></iframe>`;
+  document.body.appendChild(ov);
+  const fr=ov.querySelector('#cxFr'), st=ov.querySelector('#cxSt'); fr.srcdoc=html;
+  ov.querySelector('#cxFecha').onclick=()=>ov.remove();
+  let pdf=null, png=null;
+  const enviar=async f=>{ if(!f) return;
+    try{ if(navigator.canShare&&navigator.canShare({files:[f]})){ await navigator.share({files:[f], title:nome}); return; } }catch(e){ if(e&&e.name==='AbortError') return; }
+    const u=URL.createObjectURL(f), a=document.createElement('a'); a.href=u; a.download=f.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),30000); };
+  ov.querySelector('#cxPdf').onclick=()=>enviar(pdf);
+  ov.querySelector('#cxImg').onclick=()=>enviar(png);
+  try{
+    await new Promise(r=>{ if(fr.contentDocument&&fr.contentDocument.readyState==='complete'&&fr.contentDocument.querySelector('.pg')) r(); else fr.onload=()=>r(); });
+    await Promise.all([carregarJs('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js'), carregarJs('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js')]);
+    const alvo=fr.contentDocument.querySelector('.pg'); fr.contentDocument.documentElement.classList.add('cap');   // captura sempre na largura de computador
+    const cv=await html2canvas(alvo,{scale:2,backgroundColor:'#ffffff',windowWidth:800,width:alvo.scrollWidth,height:alvo.scrollHeight});
+    fr.contentDocument.documentElement.classList.remove('cap');
+    const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
+    png=new File([blob], nome+'.png', {type:'image/png'});
+    const {jsPDF}=window.jspdf, doc=new jsPDF({unit:'mm',format:'a4'}), mw=190, ph=277, ih=cv.height*mw/cv.width, url=cv.toDataURL('image/jpeg',0.92);
+    let y=0; while(y<ih){ if(y>0) doc.addPage(); doc.addImage(url,'JPEG',10,10-y,mw,ih); y+=ph; }
+    pdf=new File([doc.output('blob')], nome+'.pdf', {type:'application/pdf'});
+    ov.querySelector('#cxPdf').disabled=false; ov.querySelector('#cxImg').disabled=false; st.textContent='Pronto: envie em PDF ou imagem';
+  }catch(e){ st.textContent='Não consegui gerar o arquivo ('+(e.message||e)+'). Tire um print da tela.'; }
 }
 async function importarRecebimentos(id,file){
   try{
@@ -807,7 +851,11 @@ function ruler(pE,pP,pS,st){
 }
 const chipTxt={ok:'OK',warn:'Atenção',bad:'Alerta',na:'Sem dados'};
 
+/* Rev13.2 · vários listeners do Firestore chegam juntos ao abrir: desenha uma vez só por quadro */
+let RENDER_Q=0;
+function agendarRender(){ if(RENDER_Q) return; RENDER_Q=requestAnimationFrame(()=>{ RENDER_Q=0; render(); }); }
 function render(){
+  if(RENDER_Q){ cancelAnimationFrame(RENDER_Q); RENDER_Q=0; }
   const app=$('#app');
   const ae=document.activeElement; let keep=null; if(ae&&ae!==document.body){ if(ae.id) keep='#'+CSS.escape(ae.id); else { const d=[...ae.attributes].find(x=>x.name.startsWith('data-')); if(d) keep=`[${d.name}="${CSS.escape(d.value)}"]`; } }
   if(!DEMO && !user){ app.innerHTML=loginView(); $('#loginBtn').onclick=login; return; }
@@ -1303,33 +1351,34 @@ function startRealtime(){
   unsub.forEach(f=>f()); unsub=[];
   unsub.push(db.collection('cinza_obras').onSnapshot(s=>{
     const novo={}; s.forEach(d=>{ const n=normalizeObra(d.data()), cur=OBRAS[d.id]; if(cur){ Object.keys(cur).forEach(k=>delete cur[k]); Object.assign(cur,n); novo[d.id]=cur; } else novo[d.id]=n; }); OBRAS=novo; autoLink();
-    const ae=document.activeElement; if((ae&&ae.tagName==='INPUT'&&ae.type!=='checkbox'&&ae.type!=='file')||IMPORT) return; render();
+    const ae=document.activeElement; if((ae&&ae.tagName==='INPUT'&&ae.type!=='checkbox'&&ae.type!=='file')||IMPORT) return; agendarRender();
   }, e=>toast('Sem acesso às obras: '+e.code)));
   unsub.push(db.collection('cinza_mc').onSnapshot(s=>{
     MC={}; s.forEach(d=>{ if(d.id.startsWith('_')) return; const x=d.data(); try{ MC[d.id]={obra:x.obra||d.id,rows:JSON.parse(x.rows||'[]'),syncedAt:Number(x.syncedAt)||0,dataRef:x.dataRef||'',etapaFiltrada:x.etapaFiltrada!==false,etapas:JSON.parse(x.etapas||'{}')}; }catch(e){} });
-    const ae=document.activeElement; if((ae&&ae.tagName==='INPUT'&&ae.type!=='checkbox'&&ae.type!=='file')||IMPORT) return; render();
+    const ae=document.activeElement; if((ae&&ae.tagName==='INPUT'&&ae.type!=='checkbox'&&ae.type!=='file')||IMPORT) return; agendarRender();
     autoLink();
   }, e=>console.warn('cinza_mc', e.code)));
   if(canAdm()) unsub.push(db.collection('cinza_adm').onSnapshot(s=>{
     ADM={}; s.forEach(d=>{ const x=d.data(); if(d.id==='_config'){ ADMCFG={admCasa:17000,porObra:{},propria:{},...x}; return; } if(d.id.startsWith('_')) return;
       try{ ADM[d.id]={obra:x.obra||d.id,rows:JSON.parse(x.rows||'[]'),syncedAt:Number(x.syncedAt)||0,dataRef:x.dataRef||''}; }catch(e){} });
-    const ae=document.activeElement; if((ae&&ae.tagName==='INPUT'&&ae.type!=='checkbox'&&ae.type!=='file')||IMPORT) return; render();
+    const ae=document.activeElement; if((ae&&ae.tagName==='INPUT'&&ae.type!=='checkbox'&&ae.type!=='file')||IMPORT) return; agendarRender();
   }, e=>console.warn('cinza_adm', e.code)));
-  if(canAdm()) unsub.push(db.collection('cinza_config').doc('rm2').onSnapshot(d=>{ try{ RM2AUTO=d.exists?JSON.parse(d.data().json||'null'):null; }catch(e){ RM2AUTO=null; } render(); }, e=>console.warn('rm2', e.code)));
   if(canAdm()) unsub.push(db.collection('cinza_aportes').onSnapshot(s=>{
-    APO={}; APOMAN={}; APOSEM=null; s.forEach(d=>{ const x=d.data();
+    APO={}; APOMAN={}; APOSEM=null; RM2AUTO=null; s.forEach(d=>{ const x=d.data();
+      if(d.id==='_rm2'){ try{ RM2AUTO=JSON.parse(x.json||'null'); }catch(e){} return; }
       if(d.id==='_semobra'){ try{ APOSEM={rows:JSON.parse(x.rows||'[]'), syncedAt:Number(x.syncedAt)||0, dataRef:x.dataRef||''}; }catch(e){} return; }
       if(d.id==='_config'){ APOCFG={porObra:{},...x}; return; }
       if(d.id==='_manual'){ Object.entries(x).forEach(([k,v])=>{ try{ APOMAN[k]={rows:JSON.parse(v.rows||'[]'), em:num(v.em), arquivo:v.arquivo||''}; }catch(e){} }); return; }
       if(d.id.startsWith('_')) return;
       try{ APO[d.id]={obra:x.obra||d.id,rows:JSON.parse(x.rows||'[]'),syncedAt:Number(x.syncedAt)||0,dataRef:x.dataRef||'',gasto:x.gasto==null?null:Number(x.gasto),gastoAte:x.gastoAte||''}; }catch(e){} });
-    const ae=document.activeElement; if((ae&&ae.tagName==='INPUT'&&ae.type!=='checkbox'&&ae.type!=='file')||IMPORT) return; render();
+    const ae=document.activeElement; if((ae&&ae.tagName==='INPUT'&&ae.type!=='checkbox'&&ae.type!=='file')||IMPORT) return; agendarRender();
   }, e=>console.warn('cinza_aportes', e.code)));
-  unsub.push(db.collection('cinza_config').doc('params').onSnapshot(d=>{ if(d.exists){ const p=d.data(); PARAMS={...DEFAULT_PARAMS,...p,unit:{...DEFAULT_PARAMS.unit,...(p.unit||{})},prazo:{...DEFAULT_PARAMS.prazo,...(p.prazo||{})}}; } render(); }));
+  unsub.push(db.collection('cinza_config').doc('params').onSnapshot(d=>{ if(d.exists){ const p=d.data(); PARAMS={...DEFAULT_PARAMS,...p,unit:{...DEFAULT_PARAMS.unit,...(p.unit||{})},prazo:{...DEFAULT_PARAMS.prazo,...(p.prazo||{})}}; } agendarRender(); }));
 }
 function init(){
   if(DEMO){ $('#demoBar').hidden=false; seedDemo(); render(); autoLink(); return; }
   firebase.initializeApp(firebaseConfig); auth=firebase.auth(); db=firebase.firestore();
+  try{ db.enablePersistence({synchronizeTabs:true}).catch(e=>console.warn('cache local', e.code)); }catch(e){}
   $('#outBtn').onclick=()=>auth.signOut();
   auth.onAuthStateChanged(u=>{
     if(u && ALLOWED_EMAILS.length && !ALLOWED_EMAILS.includes(u.email)){ toast('Conta sem acesso: '+u.email); auth.signOut(); return; }
