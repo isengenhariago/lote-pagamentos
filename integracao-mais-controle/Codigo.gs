@@ -1,6 +1,6 @@
 /**
  * Mais Controle → Medição do Cinza (IS Engenharia)
- * Rev12.3 · 18/12/2026 (R$/m²: obras de referência escolhidas em RM2_REF; só investidores, sem IS/Iago/CPER/SPE; pagamentos desde 11/2025)
+ * Rev12.3 · 18/12/2026 (R$/m²: obras de referência escolhidas em RM2_REF, pagamentos desde 11/2025; obras da IS/Iago entram no R$/m²)
  * Rev12.2 · 18/12/2026 (INCC pelo intervalo de datas: a API do BCB limita "últimos" a 20; limpeza/terraplenagem do lote conta como obra)
  * Rev12.1 · 18/12/2026 (exportarCurvas: gasto e aportes diários de cada obra, para recalibrar o ritmo do cronograma)
  * Rev12 · 18/12/2026 (R$/m² real das últimas obras MCMV finalizadas no Mais Controle: cinza_config/rm2 + endereço público para o cronograma)
@@ -500,7 +500,7 @@ function processar_(dataRef, lidoEm) {
 
 /* ===================== R$/m² DAS OBRAS FINALIZADAS (Rev12) ===================== */
 const RM2_OBRAS_PADRAO = 2;                                   // quantas obras finalizadas mais recentes entram na média
-const RM2_FORA_RE = /at home|atena|apolo|jacaranda|iago|(^|[^a-z])(is ?[0-9]|cper|spe)([^a-z]|$)/;   // fora da média: não é MCMV ou não é obra de investidor (nome normalizado)
+const RM2_FORA_RE = /at home|atena|apolo|jacaranda|(^|[^a-z])cper([^a-z]|$)/;   // fora da média do R$/m²: não é MCMV (obras da IS, Iago e Abadia entram no R$/m², só não no ritmo de aportes)
 const RM2_REF_PADRAO = 'LANA 6;ABADIA 2;ABADIA 3;LANA 7;GOMES 4';   // referência escolhida pelo Iago em 18/12/2026 (propriedade RM2_REF substitui)
 const RM2_DESDE = '2025-11-01';                                // só obras com pagamento a partir desta data
 const RM2_LOTE_RE = /terreno|(^|[^a-z])lote([^a-z]|$)/;       // compra do lote/terreno: não é custo da obra (taxas lançadas na obra entram)
