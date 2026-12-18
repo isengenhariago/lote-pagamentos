@@ -1,5 +1,6 @@
 /**
  * Mais Controle → Medição do Cinza (IS Engenharia)
+ * Rev12.3 · 18/12/2026 (R$/m²: obras de referência escolhidas em RM2_REF; só investidores, sem IS/Iago/CPER/SPE; pagamentos desde 11/2025)
  * Rev12.2 · 18/12/2026 (INCC pelo intervalo de datas: a API do BCB limita "últimos" a 20; limpeza/terraplenagem do lote conta como obra)
  * Rev12.1 · 18/12/2026 (exportarCurvas: gasto e aportes diários de cada obra, para recalibrar o ritmo do cronograma)
  * Rev12 · 18/12/2026 (R$/m² real das últimas obras MCMV finalizadas no Mais Controle: cinza_config/rm2 + endereço público para o cronograma)
@@ -37,7 +38,8 @@
  *   rm2()               recalcula e mostra no log o R$/m² das últimas obras finalizadas (não gasta cota)
  *   instalar()          cria o gatilho de hora em hora (só consulta a API quando a cota renovou)
  *
- * Propriedades do script: MC_USUARIO, MC_SENHA, PLANO (semanal | diario | hora), RM2_OBRAS (opcional, padrão 2).
+ * Propriedades do script: MC_USUARIO, MC_SENHA, PLANO (semanal | diario | hora), RM2_OBRAS (opcional, padrão 2),
+ *   RM2_REF (opcional: nomes das obras de referência separados por ; — se preenchida, vale no lugar do status finalizada).
  *
  * R$/m² (Rev12): a cada leitura, pega as RM2_OBRAS obras MCMV mais recentes com status finalizada no Mais Controle,
  * soma TODOS os lançamentos (só sai a compra do lote/terreno) e divide pela área construída (casas do app de medição;
@@ -498,7 +500,9 @@ function processar_(dataRef, lidoEm) {
 
 /* ===================== R$/m² DAS OBRAS FINALIZADAS (Rev12) ===================== */
 const RM2_OBRAS_PADRAO = 2;                                   // quantas obras finalizadas mais recentes entram na média
-const RM2_FORA_RE = /at home|atena|apolo|jacaranda/;          // fora da média: não é MCMV (nome normalizado)
+const RM2_FORA_RE = /at home|atena|apolo|jacaranda|iago|(^|[^a-z])(is ?[0-9]|cper|spe)([^a-z]|$)/;   // fora da média: não é MCMV ou não é obra de investidor (nome normalizado)
+const RM2_REF_PADRAO = 'LANA 6;ABADIA 2;ABADIA 3;LANA 7;GOMES 4';   // referência escolhida pelo Iago em 18/12/2026 (propriedade RM2_REF substitui)
+const RM2_DESDE = '2025-11-01';                                // só obras com pagamento a partir desta data
 const RM2_LOTE_RE = /terreno|(^|[^a-z])lote([^a-z]|$)/;       // compra do lote/terreno: não é custo da obra (taxas lançadas na obra entram)
 const RM2_LOTE_OBRA_RE = /limpeza|capina|roçagem|rocagem|terraplen|aterro|muro/;   // serviço no lote é custo da obra
 const RM2_FIM_RE = /finaliz|conclu|encerr|entreg/;            // status_obra que conta como finalizada
@@ -516,7 +520,10 @@ function calcularRm2_(lidoEm, verbose) {
   const csvL = csvSalvo_(T_LANC), csvO = csvSalvo_(T_OBRAS);
   if (!csvL || !csvO) { Logger.log('R$/m²: lançamentos ou obras ainda não baixados.'); return null; }
   const P = PropertiesService.getScriptProperties();
-  const nObras = Math.max(1, Number(P.getProperty('RM2_OBRAS')) || RM2_OBRAS_PADRAO);
+  const refTxt = P.getProperty('RM2_REF') == null ? RM2_REF_PADRAO : P.getProperty('RM2_REF');
+  const refs = refTxt.split(';').map(x => norm_(x)).filter(Boolean);
+  const ehRef = nome => refs.some(r => new RegExp('(^|[^a-z0-9])' + r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-z0-9]|$)').test(norm_(nome)));
+  const nObras = refs.length ? refs.length : Math.max(1, Number(P.getProperty('RM2_OBRAS')) || RM2_OBRAS_PADRAO);
   const hoje = isoBrt_(Date.now());
   // obras do Mais Controle: status, tipo e área
   const O = lerCsv_(csvO), ho = O.cabN, io = mapaObras_(ho);
@@ -550,7 +557,7 @@ function calcularRm2_(lidoEm, verbose) {
     const casas = (o.casas || []).map(c => numero_(c && c.area)).filter(a => a > 0);
     if (casas.length) app[mc] = { area: casas.reduce((a, b) => a + b, 0), casas: casas.length, nome: o.nomeCurto || '' };
   });
-  const fins = Object.keys(obras).map(id => obras[id]).filter(o => RM2_FIM_RE.test(norm_(o.status)) && cus[o.id] && cus[o.id].total > 0)
+  const fins = Object.keys(obras).map(id => obras[id]).filter(o => (refs.length ? ehRef(o.nome) : RM2_FIM_RE.test(norm_(o.status))) && cus[o.id] && cus[o.id].total > 0 && cus[o.id].ult >= RM2_DESDE)
     .filter(o => !RM2_FORA_RE.test(norm_(o.nome + ' ' + (app[o.id] ? app[o.id].nome : ''))))
     .map(o => { const c = cus[o.id], a = app[o.id];
       return { id: o.id, nome: o.nome, tipo: o.tipo, fim: c.ult, area: a ? a.area : o.areaMc, fonteArea: a ? 'app' : (o.areaMc ? 'Mais Controle' : ''), casas: a ? a.casas : 0,
@@ -574,11 +581,11 @@ function calcularRm2_(lidoEm, verbose) {
     n: nObras, inccAte, inccSerie: INCC_SERIE, candidatas: fins.slice(0, 8).map(o => o.nome + ' (' + o.fim + ')') };
   P.setProperty('RM2_JSON', JSON.stringify(out));
   commit_([docWrite_('rm2', { json: { stringValue: JSON.stringify(out) }, em: { integerValue: String(lidoEm) } }, 'cinza_config')]);
-  Logger.log('R$/m² (média das %s obras finalizadas mais recentes, ponderada pela área): com ADM R$ %s · sem ADM R$ %s · corrigido INCC até %s: com ADM R$ %s · sem ADM R$ %s',
+  Logger.log('R$/m² (média das %s obras de referência, ponderada pela área): com ADM R$ %s · sem ADM R$ %s · corrigido INCC até %s: com ADM R$ %s · sem ADM R$ %s',
     usa.length, out.media.rm2, out.media.rm2SemAdm, inccAte || '(INCC indisponível)', out.media.rm2Incc, out.media.rm2SemAdmIncc);
   usa.forEach(o => Logger.log('  %s · fim %s · %s m² (%s) · custo R$ %s (ADM R$ %s · lote fora R$ %s) · R$/m² %s · sem ADM %s · INCC ×%s', o.nome, o.fim, r2(o.area), o.fonteArea, r2(o.custo), r2(o.adm), r2(o.lote), o.rm2, o.rm2SemAdm, o.fator.toFixed(4)));
   if (verbose) {
-    Logger.log('Finalizadas por data (as %s primeiras entram): %s', nObras, out.candidatas.join(' · '));
+    Logger.log(refs.length ? 'Referência escolhida (RM2_REF): %s · encontradas: %s' : 'Finalizadas por data (as %s primeiras entram): %s', refs.length ? refTxt : nObras, out.candidatas.join(' · '));
     usa.forEach(o => { const ld = cus[o.id].loteDesc; if (Object.keys(ld).length) Logger.log('  lote fora em %s: %s', o.nome, JSON.stringify(ld).slice(0, 600)); });
     if (semArea.length) Logger.log('Finalizadas SEM área (cadastre no app ou no Mais Controle): %s', semArea.join(', '));
   }
