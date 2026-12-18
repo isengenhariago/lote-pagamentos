@@ -1,5 +1,6 @@
 /**
  * Mais Controle → Medição do Cinza (IS Engenharia)
+ * Rev12.2 · 18/12/2026 (INCC pelo intervalo de datas: a API do BCB limita "últimos" a 20; limpeza/terraplenagem do lote conta como obra)
  * Rev12.1 · 18/12/2026 (exportarCurvas: gasto e aportes diários de cada obra, para recalibrar o ritmo do cronograma)
  * Rev12 · 18/12/2026 (R$/m² real das últimas obras MCMV finalizadas no Mais Controle: cinza_config/rm2 + endereço público para o cronograma)
  * Rev11.6 · 17/12/2026 (listarParaConferir: motivo 4, entrada de R$ 5 mil ou mais na obra que não é aporte)
@@ -499,6 +500,7 @@ function processar_(dataRef, lidoEm) {
 const RM2_OBRAS_PADRAO = 2;                                   // quantas obras finalizadas mais recentes entram na média
 const RM2_FORA_RE = /at home|atena|apolo|jacaranda/;          // fora da média: não é MCMV (nome normalizado)
 const RM2_LOTE_RE = /terreno|(^|[^a-z])lote([^a-z]|$)/;       // compra do lote/terreno: não é custo da obra (taxas lançadas na obra entram)
+const RM2_LOTE_OBRA_RE = /limpeza|capina|roçagem|rocagem|terraplen|aterro|muro/;   // serviço no lote é custo da obra
 const RM2_FIM_RE = /finaliz|conclu|encerr|entreg/;            // status_obra que conta como finalizada
 const INCC_SERIE = 192;                                       // INCC (FGV) mensal, série SGS do Banco Central
 
@@ -537,7 +539,7 @@ function calcularRm2_(lidoEm, verbose) {
     const data = dataIso_(cel(r, 'venc')) || dataIso_(cel(r, 'comp')) || dataIso_(cel(r, 'dlanc'));
     const c = cus[ob] = cus[ob] || { total: 0, adm: 0, lote: 0, ult: '', loteDesc: {} };
     const d = norm_(cel(r, 'desc')), cat = norm_(cel(r, 'cat'));
-    if (RM2_LOTE_RE.test(d) || RM2_LOTE_RE.test(cat)) { c.lote += v; c.loteDesc[cel(r, 'desc')] = (c.loteDesc[cel(r, 'desc')] || 0) + v; return; }
+    if ((RM2_LOTE_RE.test(d) || RM2_LOTE_RE.test(cat)) && !RM2_LOTE_OBRA_RE.test(d)) { c.lote += v; c.loteDesc[cel(r, 'desc')] = (c.loteDesc[cel(r, 'desc')] || 0) + v; return; }
     c.total += v; if (ADM_RE.test(d)) c.adm += v;
     if (data && data <= hoje && data > c.ult) c.ult = data;
   });
@@ -560,7 +562,7 @@ function calcularRm2_(lidoEm, verbose) {
   const usa = fins.slice(0, nObras);
   // INCC: fator do mês seguinte ao fim da obra até o último índice publicado
   let incc = [];
-  try { const r = UrlFetchApp.fetch('https://api.bcb.gov.br/dados/serie/bcdata.sgs.' + INCC_SERIE + '/dados/ultimos/72?formato=json', { muteHttpExceptions: true });
+  try { const r = UrlFetchApp.fetch('https://api.bcb.gov.br/dados/serie/bcdata.sgs.' + INCC_SERIE + '/dados?formato=json&dataInicial=01/01/' + (Number(hoje.slice(0, 4)) - 5) + '&dataFinal=' + hoje.split('-').reverse().join('/'), { muteHttpExceptions: true });
     if (r.getResponseCode() === 200) incc = JSON.parse(r.getContentText()).map(x => ({ m: x.data.split('/').reverse().join('-').slice(0, 7), v: Number(String(x.valor).replace(',', '.')) })); } catch (e) {}
   const inccAte = incc.length ? incc[incc.length - 1].m : '';
   const r2 = x => Math.round(x * 100) / 100;
@@ -601,7 +603,7 @@ function exportarCurvas() {
     const vp = Math.abs(numero_(cel(r, 'vparc'))), vt = Math.abs(numero_(cel(r, 'total'))), v = vp > 0 ? vp : vt; if (!v) return;
     const data = dataIso_(cel(r, 'venc')) || dataIso_(cel(r, 'comp')) || dataIso_(cel(r, 'dlanc')); if (!data) return;
     const d = norm_(cel(r, 'desc')), cat = norm_(cel(r, 'cat')), x = o.dias[data] = o.dias[data] || [0, 0, 0, 0];   // [obra, taxa ADM, lote, mão de obra]
-    if (RM2_LOTE_RE.test(d) || RM2_LOTE_RE.test(cat)) x[2] = r2(x[2] + v); else if (ADM_RE.test(d)) x[1] = r2(x[1] + v); else { x[0] = r2(x[0] + v); if (/mao de obra|empreit/.test(cat + ' ' + d)) x[3] = r2(x[3] + v); }
+    if ((RM2_LOTE_RE.test(d) || RM2_LOTE_RE.test(cat)) && !RM2_LOTE_OBRA_RE.test(d)) x[2] = r2(x[2] + v); else if (ADM_RE.test(d)) x[1] = r2(x[1] + v); else { x[0] = r2(x[0] + v); if (/mao de obra|empreit/.test(cat + ' ' + d)) x[3] = r2(x[3] + v); }
   });
   if (csvR) { const R = lerCsv_(csvR), h = R.cabN, ix = re => achar_(h, [re]);
     const i = { ob: ix(/^id obra$/), d: ix(/data recebimento/), v: ix(/valor recebido/), desc: ix(/^descricao/), nat: ix(/^natureza/) };
